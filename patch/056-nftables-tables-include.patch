@@ -1,0 +1,183 @@
+--- a/modules/init_server.sh
++++ b/modules/init_server.sh
+@@ -491,7 +491,18 @@
+         meta nfproto ipv6 drop
+     }
+ }
++
++# Модульные таблицы протоколов (AmneziaWG, Mieru, TeleMT MTProto)
++include "/etc/nftables.d/tables/*.nft"
+ EOF
++    mkdir -p "${OMEGA_NFT_DIR}/tables"
++    chmod 0750 "${OMEGA_NFT_DIR}/tables"
++    chown root:root "${OMEGA_NFT_DIR}/tables"
++    if [[ ! -f "${OMEGA_NFT_DIR}/tables/00-keep.nft" ]]; then
++        printf '# Omega_Proxy — модульные таблицы nftables (AmneziaWG, Mieru, TeleMT MTProto)\n' > "${OMEGA_NFT_DIR}/tables/00-keep.nft"
++        chmod 0640 "${OMEGA_NFT_DIR}/tables/00-keep.nft"
++        chown root:root "${OMEGA_NFT_DIR}/tables/00-keep.nft"
++    fi
+     chmod 0640 "$OMEGA_NFT_CONF"
+ 
+     if ! nft -c -f "$OMEGA_NFT_CONF"; then
+--- a/modules/mieru.sh
++++ b/modules/mieru.sh
+@@ -531,9 +531,29 @@
+         return 1
+     fi
+ 
+-    local nft_dir tmp_nft live_chain r missing=0
++    local nft_dir tmp_nft tmp_conf live_chain r missing=0
+     nft_dir="$(dirname "$OMEGA_MIERU_NFT_FILE")"
+     mkdir -p "$nft_dir"
++    chmod 0750 "$nft_dir"
++    chown root:root "$nft_dir"
++    if [[ ! -f "${nft_dir}/00-keep.nft" ]]; then
++        printf '# Omega_Proxy — модульные таблицы nftables (AmneziaWG, Mieru, TeleMT MTProto)\n' > "${nft_dir}/00-keep.nft"
++        chmod 0640 "${nft_dir}/00-keep.nft"
++        chown root:root "${nft_dir}/00-keep.nft"
++    fi
++    if [[ -f "$OMEGA_NFT_CONF" ]] && ! grep -Fq 'include "/etc/nftables.d/tables/*.nft"' "$OMEGA_NFT_CONF"; then
++        tmp_conf="$(mktemp "${OMEGA_NFT_DIR}/.nftables.conf.XXXXXX")" || return 1
++        cp -a "$OMEGA_NFT_CONF" "$tmp_conf"
++        printf '\n# Модульные таблицы протоколов (AmneziaWG, Mieru, TeleMT MTProto)\ninclude "/etc/nftables.d/tables/*.nft"\n' >> "$tmp_conf"
++        chmod 0640 "$tmp_conf"
++        chown root:root "$tmp_conf"
++        if ! nft -c -f "$tmp_conf" >/dev/null 2>&1; then
++            rm -f "$tmp_conf"
++            log_error "mieru" "Ошибка проверки ${OMEGA_NFT_CONF} при добавлении include tables/*.nft."
++            return 1
++        fi
++        mv -f "$tmp_conf" "$OMEGA_NFT_CONF"
++    fi
+ 
+     # Удаляем устаревший путь, если остался от предыдущей ревизии
+     if [[ "$OMEGA_MIERU_NFT_FILE" != "${OMEGA_NFT_DIR}/40-mieru.nft" && -f "${OMEGA_NFT_DIR}/40-mieru.nft" ]]; then
+--- a/modules/telemt_mtproto.sh
++++ b/modules/telemt_mtproto.sh
+@@ -444,10 +444,30 @@
+         return 1
+     fi
+ 
+-    local nft_dir="" tmp_nft="" live_chain="" rule_str=""
++    local nft_dir="" tmp_nft="" tmp_conf="" live_chain="" rule_str=""
+     rule_str="tcp dport ${m_port} accept"
+     nft_dir="$(dirname "$OMEGA_TELEMT_MTPROTO_NFT_FILE")"
+     mkdir -p "$nft_dir"
++    chmod 0750 "$nft_dir"
++    chown root:root "$nft_dir"
++    if [[ ! -f "${nft_dir}/00-keep.nft" ]]; then
++        printf '# Omega_Proxy — модульные таблицы nftables (AmneziaWG, Mieru, TeleMT MTProto)\n' > "${nft_dir}/00-keep.nft"
++        chmod 0640 "${nft_dir}/00-keep.nft"
++        chown root:root "${nft_dir}/00-keep.nft"
++    fi
++    if [[ -f "$OMEGA_NFT_CONF" ]] && ! grep -Fq 'include "/etc/nftables.d/tables/*.nft"' "$OMEGA_NFT_CONF"; then
++        tmp_conf="$(mktemp "${OMEGA_NFT_DIR}/.nftables.conf.XXXXXX")" || return 1
++        cp -a "$OMEGA_NFT_CONF" "$tmp_conf"
++        printf '\n# Модульные таблицы протоколов (AmneziaWG, Mieru, TeleMT MTProto)\ninclude "/etc/nftables.d/tables/*.nft"\n' >> "$tmp_conf"
++        chmod 0640 "$tmp_conf"
++        chown root:root "$tmp_conf"
++        if ! nft -c -f "$tmp_conf" >/dev/null 2>&1; then
++            rm -f "$tmp_conf"
++            log_error "telemt-mtproto" "Ошибка проверки ${OMEGA_NFT_CONF} при добавлении include tables/*.nft."
++            return 1
++        fi
++        mv -f "$tmp_conf" "$OMEGA_NFT_CONF"
++    fi
+ 
+     tmp_nft="$(mktemp "${nft_dir}/.50-telemt-mtproto.XXXXXX")" || return 1
+     {
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,7 +3,7 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="1.0.0-rc7"
++readonly OMEGA_VERSION="1.0.0-rc8"
+ readonly OMEGA_SCHEMA_VERSION=1
+ 
+ readonly OMEGA_ETC_DIR="/etc/omega-proxy"
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -10,10 +10,10 @@
+ OMEGA_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+ readonly OMEGA_ROOT
+ 
+-# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc7)
+-readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc7"
++# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc8)
++readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc8"
+ readonly OMEGA_REMOTE_REPO="${OMEGA_REMOTE_REPO:-EvgenyElizarenko/omega-proxy}"
+-readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc7}"
++readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc8}"
+ readonly OMEGA_REMOTE_BASE_URL="${OMEGA_REMOTE_BASE_URL:-https://raw.githubusercontent.com/${OMEGA_REMOTE_REPO}/${OMEGA_REMOTE_REF}}"
+ readonly OMEGA_FETCH_RETRIES="${OMEGA_FETCH_RETRIES:-3}"
+ readonly OMEGA_FETCH_CONNECT_TIMEOUT="${OMEGA_FETCH_CONNECT_TIMEOUT:-10}"
+@@ -25,7 +25,7 @@
+     ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
+     ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
+     ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
+-    ["core/constants.sh"]="ba278271d8caa0ab35f408102cf7b88e857bf4f12a0fb3e566a08366da015725"
++    ["core/constants.sh"]="750b6e8eb3311b4b89955858a21de0d8e3cce0942dfed02fb4200ace5491eaeb"
+     ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
+     ["core/lock.sh"]="d0454335b4946012536ca3c7af262930f2e103373b7443e049aeae488d86e33e"
+     ["core/logging.sh"]="fc93aa43e3be3f382659b30b5f18e8c3c374da4c2a3eea674d61e296e3c8e3d6"
+@@ -37,14 +37,14 @@
+     ["modules/amneziawg.sh"]="f38f1a51fea0dca9df4fd73322521a32f7cc0c441aa4aaafa22500e729a109ea"
+     ["modules/caddy.sh"]="a4ea0b7f3521c00d995b59febbf848d14a9284cd30624e88fa7e191df4bf596d"
+     ["modules/decoys.sh"]="cb4f7d7db69215b12e2f215445a7345601f0b96752b53db3af5b4625101f6b98"
+-    ["modules/init_server.sh"]="82e7e0572aa157e368b2377de8344156198eec07494c0695a5c30b6865bec55c"
++    ["modules/init_server.sh"]="9027128254663ac9a57199529e8991e25f61b3722349df067c88f405e53ccd45"
+     ["modules/maintenance.sh"]="f04872f1bcda883f2cbc15d9b6ceb67056105b285d5a40fb7034753583c2af56"
+-    ["modules/mieru.sh"]="c6cbb3153ceadfb158950f64a24a83c1d99e585e69282577df7f0d6edf87f4ec"
++    ["modules/mieru.sh"]="9d4e0060a72a1b5be3a0ebaa6ee5f9611aa56dd344dc1b1c0e6ee5db91591da2"
+     ["modules/migrate.sh"]="30727d53aaeaf36af15d939341b7e723d0e387c15089e39819c32bc14303f547"
+     ["modules/portal.sh"]="5a12c603e0be3c0073a29f792593a446fe135550ea0592119a49b26ef3415fa1"
+     ["modules/reinstall.sh"]="ec104e8186e33d99df8627b9c5d252bd8c4547e45b0b6ac07cb33832e64e1dc6"
+     ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
+-    ["modules/telemt_mtproto.sh"]="b89cf382c6e130c16b5afee03e52d188bda6f3621ebbafcee8327517f3d7a9ec"
++    ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"
+     ["modules/xray.sh"]="b5ee444972fcee19220afeb3bf33ea13daf8ae4aa6a04d712400a7c01252ad42"
+ )
+ # END_OMEGA_MANIFEST
+--- a/docs/LOADER.md
++++ b/docs/LOADER.md
+@@ -1,14 +1,14 @@
+-# Динамический загрузчик модулей Omega_Proxy (v1.0.0-rc7)
++# Динамический загрузчик модулей Omega_Proxy (v1.0.0-rc8)
+ 
+ ## 1. Принцип работы
+ 
+-Начиная с версии **1.0.0-rc7**, для развёртывания на чистом VPS достаточно скачать один файл `omega-proxy.sh`. Каталоги `core/` и `modules/` загружаются автоматически по требованию выполняемой операции с GitHub Raw (`EvgenyElizarenko/omega-proxy`), строго привязанные к тегу релиза `v1.0.0-rc7`.
++Начиная с версии **1.0.0-rc8**, для развёртывания на чистом VPS достаточно скачать один файл `omega-proxy.sh`. Каталоги `core/` и `modules/` загружаются автоматически по требованию выполняемой операции с GitHub Raw (`EvgenyElizarenko/omega-proxy`), строго привязанные к тегу релиза `v1.0.0-rc8`.
+ 
+ ### Запуск на чистом сервере
+ 
+ ```bash
+ mkdir -p /root/omega-proxy && cd /root/omega-proxy
+-curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc7/omega-proxy.sh -o omega-proxy.sh
++curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc8/omega-proxy.sh -o omega-proxy.sh
+ chmod 0750 omega-proxy.sh
+ sudo ./omega-proxy.sh
+ ```
+@@ -26,7 +26,7 @@
+ 
+ ## 3. Контроль версий, целостности и отказоустойчивость
+ 
+-- **Фиксация версии:** в `omega-proxy.sh` закреплены тег `OMEGA_REMOTE_REF="v1.0.0-rc7"` и встроенная таблица `_OMEGA_MANIFEST_SHA256` со всеми 24 хэшами `core/*.sh` и `modules/*.sh`.
++- **Фиксация версии:** в `omega-proxy.sh` закреплены тег `OMEGA_REMOTE_REF="v1.0.0-rc8"` и встроенная таблица `_OMEGA_MANIFEST_SHA256` со всеми 24 хэшами `core/*.sh` и `modules/*.sh`.
+ - **6 барьеров перед подключением файла:** проверка свободного места (минимум 5 МБ), строгий HTTPS (`TLS 1.2+` с `--proto-redir '=https'`), проверка `HTTP 200`, защита от пустых/HTML/CRLF файлов, `bash -n`, точное совпадение SHA-256.
+ - **Атомарность пакета:** при сбое загрузки любого файла временный staging-каталог удаляется, рабочие файлы на сервере не изменяются.
+ - **Работа из кэша:** ранее загруженные и валидные файлы не скачиваются повторно; при наличии устаревшей локальной версии (например, от `rc5`/`rc6`) модуль автоматически обновляется до версии манифеста `rc7`.
+--- a/RELEASE.txt
++++ b/RELEASE.txt
+@@ -1,5 +1,5 @@
+ project=Omega_Proxy
+-version=1.0.0-rc7
+-base_version=1.0.0-rc6
+-built_at_utc=2026-12-12T07:04:59Z
+-patches=055-loader-transitive-deps
++version=1.0.0-rc8
++base_version=1.0.0-rc7
++built_at_utc=2026-12-12T09:31:05Z
++patches=056-nftables-tables-include

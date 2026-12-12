@@ -1,5 +1,5 @@
 project=Omega_Proxy
-version=1.0.0-rc7
-base_version=1.0.0-rc6
-built_at_utc=2026-12-12T07:04:59Z
-patches=055-loader-transitive-deps
+version=1.0.0-rc8
+base_version=1.0.0-rc7
+built_at_utc=2026-12-12T09:31:05Z
+patches=056-nftables-tables-include

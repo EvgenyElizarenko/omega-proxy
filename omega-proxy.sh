@@ -10,10 +10,10 @@ unset HISTFILE
 OMEGA_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly OMEGA_ROOT
 
-# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc7)
-readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc7"
+# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc8)
+readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc8"
 readonly OMEGA_REMOTE_REPO="${OMEGA_REMOTE_REPO:-EvgenyElizarenko/omega-proxy}"
-readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc7}"
+readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc8}"
 readonly OMEGA_REMOTE_BASE_URL="${OMEGA_REMOTE_BASE_URL:-https://raw.githubusercontent.com/${OMEGA_REMOTE_REPO}/${OMEGA_REMOTE_REF}}"
 readonly OMEGA_FETCH_RETRIES="${OMEGA_FETCH_RETRIES:-3}"
 readonly OMEGA_FETCH_CONNECT_TIMEOUT="${OMEGA_FETCH_CONNECT_TIMEOUT:-10}"
@@ -25,7 +25,7 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
     ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
     ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
     ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
-    ["core/constants.sh"]="ba278271d8caa0ab35f408102cf7b88e857bf4f12a0fb3e566a08366da015725"
+    ["core/constants.sh"]="750b6e8eb3311b4b89955858a21de0d8e3cce0942dfed02fb4200ace5491eaeb"
     ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
     ["core/lock.sh"]="d0454335b4946012536ca3c7af262930f2e103373b7443e049aeae488d86e33e"
     ["core/logging.sh"]="fc93aa43e3be3f382659b30b5f18e8c3c374da4c2a3eea674d61e296e3c8e3d6"
@@ -37,14 +37,14 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
     ["modules/amneziawg.sh"]="f38f1a51fea0dca9df4fd73322521a32f7cc0c441aa4aaafa22500e729a109ea"
     ["modules/caddy.sh"]="a4ea0b7f3521c00d995b59febbf848d14a9284cd30624e88fa7e191df4bf596d"
     ["modules/decoys.sh"]="cb4f7d7db69215b12e2f215445a7345601f0b96752b53db3af5b4625101f6b98"
-    ["modules/init_server.sh"]="82e7e0572aa157e368b2377de8344156198eec07494c0695a5c30b6865bec55c"
+    ["modules/init_server.sh"]="9027128254663ac9a57199529e8991e25f61b3722349df067c88f405e53ccd45"
     ["modules/maintenance.sh"]="f04872f1bcda883f2cbc15d9b6ceb67056105b285d5a40fb7034753583c2af56"
-    ["modules/mieru.sh"]="c6cbb3153ceadfb158950f64a24a83c1d99e585e69282577df7f0d6edf87f4ec"
+    ["modules/mieru.sh"]="9d4e0060a72a1b5be3a0ebaa6ee5f9611aa56dd344dc1b1c0e6ee5db91591da2"
     ["modules/migrate.sh"]="30727d53aaeaf36af15d939341b7e723d0e387c15089e39819c32bc14303f547"
     ["modules/portal.sh"]="5a12c603e0be3c0073a29f792593a446fe135550ea0592119a49b26ef3415fa1"
     ["modules/reinstall.sh"]="ec104e8186e33d99df8627b9c5d252bd8c4547e45b0b6ac07cb33832e64e1dc6"
     ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
-    ["modules/telemt_mtproto.sh"]="b89cf382c6e130c16b5afee03e52d188bda6f3621ebbafcee8327517f3d7a9ec"
+    ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"
     ["modules/xray.sh"]="b5ee444972fcee19220afeb3bf33ea13daf8ae4aa6a04d712400a7c01252ad42"
 )
 # END_OMEGA_MANIFEST

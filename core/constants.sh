@@ -3,7 +3,7 @@
 # shellcheck disable=SC2034
 
 readonly OMEGA_APP_NAME="Omega_Proxy"
-readonly OMEGA_VERSION="1.0.0-rc7"
+readonly OMEGA_VERSION="1.0.0-rc8"
 readonly OMEGA_SCHEMA_VERSION=1
 
 readonly OMEGA_ETC_DIR="/etc/omega-proxy"

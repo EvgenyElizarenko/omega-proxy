@@ -491,7 +491,18 @@ table inet omega_filter {
         meta nfproto ipv6 drop
     }
 }
+
+# Модульные таблицы протоколов (AmneziaWG, Mieru, TeleMT MTProto)
+include "/etc/nftables.d/tables/*.nft"
 EOF
+    mkdir -p "${OMEGA_NFT_DIR}/tables"
+    chmod 0750 "${OMEGA_NFT_DIR}/tables"
+    chown root:root "${OMEGA_NFT_DIR}/tables"
+    if [[ ! -f "${OMEGA_NFT_DIR}/tables/00-keep.nft" ]]; then
+        printf '# Omega_Proxy — модульные таблицы nftables (AmneziaWG, Mieru, TeleMT MTProto)\n' > "${OMEGA_NFT_DIR}/tables/00-keep.nft"
+        chmod 0640 "${OMEGA_NFT_DIR}/tables/00-keep.nft"
+        chown root:root "${OMEGA_NFT_DIR}/tables/00-keep.nft"
+    fi
     chmod 0640 "$OMEGA_NFT_CONF"
 
     if ! nft -c -f "$OMEGA_NFT_CONF"; then

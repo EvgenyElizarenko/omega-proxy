@@ -444,10 +444,30 @@ _telemt_mtproto_apply_firewall() {
         return 1
     fi
 
-    local nft_dir="" tmp_nft="" live_chain="" rule_str=""
+    local nft_dir="" tmp_nft="" tmp_conf="" live_chain="" rule_str=""
     rule_str="tcp dport ${m_port} accept"
     nft_dir="$(dirname "$OMEGA_TELEMT_MTPROTO_NFT_FILE")"
     mkdir -p "$nft_dir"
+    chmod 0750 "$nft_dir"
+    chown root:root "$nft_dir"
+    if [[ ! -f "${nft_dir}/00-keep.nft" ]]; then
+        printf '# Omega_Proxy — модульные таблицы nftables (AmneziaWG, Mieru, TeleMT MTProto)\n' > "${nft_dir}/00-keep.nft"
+        chmod 0640 "${nft_dir}/00-keep.nft"
+        chown root:root "${nft_dir}/00-keep.nft"
+    fi
+    if [[ -f "$OMEGA_NFT_CONF" ]] && ! grep -Fq 'include "/etc/nftables.d/tables/*.nft"' "$OMEGA_NFT_CONF"; then
+        tmp_conf="$(mktemp "${OMEGA_NFT_DIR}/.nftables.conf.XXXXXX")" || return 1
+        cp -a "$OMEGA_NFT_CONF" "$tmp_conf"
+        printf '\n# Модульные таблицы протоколов (AmneziaWG, Mieru, TeleMT MTProto)\ninclude "/etc/nftables.d/tables/*.nft"\n' >> "$tmp_conf"
+        chmod 0640 "$tmp_conf"
+        chown root:root "$tmp_conf"
+        if ! nft -c -f "$tmp_conf" >/dev/null 2>&1; then
+            rm -f "$tmp_conf"
+            log_error "telemt-mtproto" "Ошибка проверки ${OMEGA_NFT_CONF} при добавлении include tables/*.nft."
+            return 1
+        fi
+        mv -f "$tmp_conf" "$OMEGA_NFT_CONF"
+    fi
 
     tmp_nft="$(mktemp "${nft_dir}/.50-telemt-mtproto.XXXXXX")" || return 1
     {
