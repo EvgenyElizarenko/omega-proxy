@@ -1,0 +1,54 @@
+name: CI — Syntax, ShellCheck & Integrity
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Bash, ShellCheck & SHA256SUMS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check LF line endings (no CRLF)
+        run: |
+          if grep -rnI $'\r' omega-proxy.sh core/ modules/ patch/ SHA256SUMS; then
+            echo "FAIL: обнаружены переводы строк CRLF (Windows)"
+            exit 1
+          fi
+          echo "LINE_ENDINGS (LF): PASS"
+
+      - name: Check Bash syntax (bash -n)
+        run: |
+          count=0
+          for f in omega-proxy.sh core/*.sh modules/*.sh; do
+            bash -n "$f"
+            count=$((count + 1))
+          done
+          echo "BASH_SYNTAX (${count} scripts): PASS"
+
+      - name: Run ShellCheck (-x -S warning)
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq shellcheck
+          fi
+          shellcheck --version
+          shellcheck -x -S warning omega-proxy.sh core/*.sh modules/*.sh
+          echo "SHELLCHECK: PASS"
+
+      - name: Verify release checksums (SHA256SUMS)
+        run: |
+          test -f SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "SHA256SUMS: PASS"
