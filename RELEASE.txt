@@ -1,5 +1,5 @@
 project=Omega_Proxy
-version=1.0.0-rc8
-base_version=1.0.0-rc7
-built_at_utc=2026-12-12T09:31:05Z
-patches=056-nftables-tables-include
+version=1.0.0-rc9
+base_version=1.0.0-rc8
+built_at_utc=2026-12-12T19:01:04Z
+patches=057-trusttunnel-support

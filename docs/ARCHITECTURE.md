@@ -17,6 +17,7 @@ Internet (IPv4)
  ├── UDP <awg>    ──► AmneziaWG 3.1 (awg0, DKMS, MTU 1280, nftables NAT/MSS)   [опционально]
  ├── TCP/UDP <m>  ──► Mieru (mita.service, DIRECT или Xray SOCKS5)              [опционально]
  ├── TCP <mt>     ──► TeleMT MTProto (Fake-TLS ee, Self-SNI-Steal)              [опционально]
+ ├── TCP/UDP <tt> ──► TrustTunnel (HTTP/3 QUIC + HTTP/2 TLS, direct IPv4)       [опционально]
  └── TCP <ssh>    ──► OpenSSH (динамический rate-limit + Fail2ban)
 ```
 
@@ -33,6 +34,7 @@ Internet (IPv4)
 | `/etc/nftables.d/tables/30-amneziawg.nft` | Правила входа, форвардинга, NAT и MSS clamping для `awg0` |
 | `/etc/nftables.d/tables/40-mieru.nft` | Изолированные диапазоны/порты TCP и UDP для `mita` |
 | `/etc/nftables.d/tables/50-telemt-mtproto.nft` | Изолированный TCP-порт для `telemt-mtproto` |
+| `/etc/nftables.d/tables/60-trusttunnel.nft` | Изолированный порт TCP+UDP для `trusttunnel` |
 
 ## 3. Структура каталогов на VPS
 
@@ -53,4 +55,4 @@ Internet (IPv4)
 - `xray.service` — VLESS XHTTP, VLESS gRPC, Hysteria 2, локальный SOCKS5-выход, маршрутизация и таймер автообновления geo-баз.
 - `omega-portal.service` — локальный веб-портал авторизации, выдачи подписок HAPP/Karing и клиентских конфигов.
 - `nftables.service` и `fail2ban.service` — сетевой периметр и защита от брутфорса SSH/портала.
-- Опциональные: `awg-quick@awg0.service`, `telemt.service`, `tproxy-server.service`, `mita.service`, `telemt-mtproto.service`.
+- Опциональные: `awg-quick@awg0.service`, `telemt.service`, `tproxy-server.service`, `mita.service`, `telemt-mtproto.service`, `trusttunnel.service`.

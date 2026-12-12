@@ -119,7 +119,18 @@ acme_deploy_wildcard_certs() {
     install -m 0640 -o root -g "$xray_grp" "$src_crt" "${OMEGA_XRAY_CERT_DIR}/fullchain.pem"
     install -m 0640 -o root -g "$xray_grp" "$src_key" "${OMEGA_XRAY_CERT_DIR}/privkey.pem"
 
-    log_success "acme" "Изолированные копии сертификатов развёрнуты для Caddy и Xray."
+    if getent group "${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}" >/dev/null 2>&1 \
+        || [[ -f "${OMEGA_TRUSTTUNNEL_UNIT:-/etc/systemd/system/trusttunnel.service}" ]]; then
+        local tt_grp="root"
+        getent group "${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}" >/dev/null 2>&1 && tt_grp="${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}"
+        mkdir -p "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
+        chown "root:${tt_grp}" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
+        chmod 0750 "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
+        install -m 0640 -o root -g "$tt_grp" "$src_crt" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}/fullchain.pem"
+        install -m 0640 -o root -g "$tt_grp" "$src_key" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}/privkey.pem"
+    fi
+
+    log_success "acme" "Изолированные копии сертификатов развёрнуты для активных сервисов (Caddy, Xray и др.)."
 }
 
 _acme_install_renew_timer() {
@@ -169,8 +180,16 @@ install -m 0640 -o root -g "\$CADDY_GRP" "\$SRC_KEY" "${OMEGA_CADDY_CERT_DIR}/pr
 install -m 0640 -o root -g "\$XRAY_GRP"  "\$SRC_CRT" "${OMEGA_XRAY_CERT_DIR}/fullchain.pem"
 install -m 0640 -o root -g "\$XRAY_GRP"  "\$SRC_KEY" "${OMEGA_XRAY_CERT_DIR}/privkey.pem"
 
+if getent group "${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}" >/dev/null 2>&1 || [ -f "${OMEGA_TRUSTTUNNEL_UNIT:-/etc/systemd/system/trusttunnel.service}" ]; then
+    TT_GRP="root"; getent group "${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}" >/dev/null 2>&1 && TT_GRP="${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}"
+    install -d -m 0750 -o root -g "\$TT_GRP" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
+    install -m 0640 -o root -g "\$TT_GRP" "\$SRC_CRT" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}/fullchain.pem"
+    install -m 0640 -o root -g "\$TT_GRP" "\$SRC_KEY" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}/privkey.pem"
+fi
+
 systemctl is-active --quiet caddy.service && systemctl reload caddy.service || true
 systemctl is-active --quiet xray.service  && systemctl restart xray.service || true
+systemctl is-active --quiet trusttunnel.service && systemctl reload trusttunnel.service || true
 EOF
     chmod 0750 "$OMEGA_ACME_RENEW_SCRIPT"
     chown root:root "$OMEGA_ACME_RENEW_SCRIPT"

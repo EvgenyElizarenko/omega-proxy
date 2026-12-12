@@ -14,6 +14,7 @@
 | **TeleMT Web Proxy** | Прокси для Telegram | TCP 443 (Caddy → `tproxy-server` → `telemt`) | Опциональный | Ссылка `tg://webproxy`, выход через внутренний SOCKS5 Xray |
 | **TeleMT MTProto** | MTProto для Telegram | Выделенный TCP-порт | Опциональный | Fake-TLS (`ee`-секрет), Self-SNI-Steal, независим от Web Proxy |
 | **Mieru (`mita`)** | Мультитранспортный прокси | Выделенные диапазоны TCP/UDP | Опциональный | Режим выхода `direct` или `xray_socks5`, экспорт `mierus://` |
+| **TrustTunnel** | HTTPS-туннель (Rust) | Выделенный порт TCP+UDP (`10443`) | Опциональный | HTTP/3 (QUIC) + HTTP/2 (TLS), экспорт `tt://` (вкл. подписку Karing) и `.toml` |
 
 ## 2. Совместимые клиенты и форматы выдачи на портале
 
@@ -28,4 +29,5 @@
 
 - [Техническое руководство по Mieru](MIERU.md)
 - [Техническое руководство по TeleMT MTProto](TELEMT_MTPROTO.md)
+- [Техническое руководство по TrustTunnel](TRUSTTUNNEL.md)
 - [Динамический загрузчик модулей](LOADER.md)

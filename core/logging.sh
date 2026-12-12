@@ -25,7 +25,8 @@ log_redact() {
         -e 's/(password|passwd|secret|token|credential|key)[[:space:]]*[:=][[:space:]]*[^[:space:],;"]+/\1=[REDACTED]/Ig' \
         -e 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[UUID-REDACTED]/g' \
         -e 's/-----BEGIN [A-Z ]*PRIVATE KEY-----[^-]*-----END [A-Z ]*PRIVATE KEY-----/[PRIVATE-KEY-REDACTED]/g' \
-        -e 's/\b[0-9a-fA-F]{32,}\b/[HEX-REDACTED]/g'
+        -e 's/\b[0-9a-fA-F]{32,}\b/[HEX-REDACTED]/g' \
+        -e 's|tt://\?[A-Za-z0-9_=-]+|tt://?[TT-URI-REDACTED]|g'
 }
 
 _log_write() {

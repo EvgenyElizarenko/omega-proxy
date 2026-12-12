@@ -7,7 +7,7 @@ readonly _OMEGA_NEUTRAL_PREFIXES=(
     catalog board registry storage telemetry
 )
 
-readonly _OMEGA_FORBIDDEN_SUBDOMAIN_RE='(vpn|proxy|xray|vless|hysteria|hy2|naive|telemt|mtproto|amnezia|awg|wireguard|shadowsocks|trojan|cloak|bypass)'
+readonly _OMEGA_FORBIDDEN_SUBDOMAIN_RE='(vpn|proxy|xray|vless|hysteria|hy2|naive|telemt|mtproto|amnezia|awg|wireguard|shadowsocks|trojan|cloak|bypass|trusttunnel)'
 
 # Сессионный выбор опциональных протоколов до записи config.json
 OMEGA_SEL_PROTO_SET=0
@@ -24,6 +24,7 @@ protocols_reset_selection() {
     OMEGA_SEL_TELEMT=1
     OMEGA_SEL_MIERU=0
     OMEGA_SEL_TELEMT_MTPROTO=0
+    OMEGA_SEL_TRUSTTUNNEL=0
 }
 
 # Проверка, включён ли протокол (Xray включён всегда; для старых config.json без .protocols — всё включено)
@@ -66,6 +67,16 @@ protocols_is_enabled() {
             fi
             return 1
             ;;
+        trusttunnel)
+            if [[ "${OMEGA_SEL_PROTO_SET:-0}" -eq 1 ]]; then
+                [[ "${OMEGA_SEL_TRUSTTUNNEL:-0}" -eq 1 ]] && return 0 || return 1
+            fi
+            if [[ -f "$OMEGA_CONFIG_FILE" ]] && jq -e '.protocols != null' "$OMEGA_CONFIG_FILE" >/dev/null 2>&1; then
+                jq -e '.protocols.trusttunnel == true' "$OMEGA_CONFIG_FILE" >/dev/null 2>&1
+                return
+            fi
+            return 1
+            ;;
         *) return 1 ;;
     esac
 
@@ -80,15 +91,16 @@ protocols_is_enabled() {
 protocols_select_interactive() {
     ui_header "Выбор устанавливаемых протоколов"
     printf '  Обязательный стек (устанавливается всегда): %bCaddy + Xray (VLESS XHTTP + Hysteria 2) + сайты + портал%b\n' "$UI_CYAN" "$UI_RESET"
-    printf '  Опциональные протоколы: NaiveProxy, AmneziaWG 3.1, TeleMT Web Proxy, Mieru (TCP/UDP)\n\n'
+    printf '  Опциональные протоколы: NaiveProxy, AmneziaWG 3.1, TeleMT Web Proxy, Mieru (TCP/UDP), TrustTunnel (HTTP/3 + HTTP/2)\n\n'
 
     OMEGA_SEL_NAIVE=1
     OMEGA_SEL_AWG=1
     OMEGA_SEL_TELEMT=1
     OMEGA_SEL_MIERU=1
     OMEGA_SEL_TELEMT_MTPROTO=0
+    OMEGA_SEL_TRUSTTUNNEL=1
 
-    if ! ui_confirm "Установить все протоколы (VLESS XHTTP + Hysteria 2, NaiveProxy, AmneziaWG 3.1, TeleMT Web, Mieru)?" "Y"; then
+    if ! ui_confirm "Установить все протоколы (VLESS XHTTP + Hysteria 2, NaiveProxy, AmneziaWG 3.1, TeleMT Web, Mieru, TrustTunnel)?" "Y"; then
         if ui_confirm "Установить протокол NaiveProxy (HTTP/2 forwardproxy)?" "Y"; then
             OMEGA_SEL_NAIVE=1
         else
@@ -109,6 +121,11 @@ protocols_select_interactive() {
         else
             OMEGA_SEL_MIERU=0
         fi
+        if ui_confirm "Установить протокол TrustTunnel (HTTP/3 + HTTP/2 HTTPS-туннель)?" "Y"; then
+            OMEGA_SEL_TRUSTTUNNEL=1
+        else
+            OMEGA_SEL_TRUSTTUNNEL=0
+        fi
     fi
 
     # Запрос установки обычного TeleMT MTProto выполняется строго в процессе установки TeleMT Web Proxy.
@@ -126,6 +143,7 @@ protocols_select_interactive() {
     local sub_cnt=3
     [[ "$OMEGA_SEL_NAIVE" -eq 1 ]] && sub_cnt=$((sub_cnt + 1))
     [[ "$OMEGA_SEL_TELEMT" -eq 1 ]] && sub_cnt=$((sub_cnt + 1))
+    [[ "$OMEGA_SEL_TRUSTTUNNEL" -eq 1 ]] && sub_cnt=$((sub_cnt + 1))
 
     printf '\n  Итоговая конфигурация протоколов:\n'
     printf '    Xray (VLESS XHTTP + Hysteria 2) : %bвключён (обязательный)%b\n' "$UI_GREEN" "$UI_RESET"
@@ -141,6 +159,9 @@ protocols_select_interactive() {
     printf '    Mieru (TCP/UDP)                 : %b%s%b\n' \
         "$( [[ "$OMEGA_SEL_MIERU" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
         "$( [[ "$OMEGA_SEL_MIERU" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
+    printf '    TrustTunnel (HTTP/3 + HTTP/2)   : %b%s%b\n' \
+        "$( [[ "$OMEGA_SEL_TRUSTTUNNEL" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
+        "$( [[ "$OMEGA_SEL_TRUSTTUNNEL" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
     printf '    Требуется поддоменов            : %b%d%b (+ 1 основной домен = %d доменов)\n' \
         "$UI_CYAN" "$sub_cnt" "$UI_RESET" "$((sub_cnt + 1))"
 }
@@ -148,12 +169,13 @@ protocols_select_interactive() {
 # Сохранение флагов .protocols в существующий config.json (когда домены переиспользуются)
 protocols_save_to_config() {
     [[ -f "$OMEGA_CONFIG_FILE" ]] || return 0
-    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" p_mtproto="false" now tmp admin_group
+    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" p_mtproto="false" p_tt="false" now tmp admin_group
     protocols_is_enabled naive && p_naive="true"
     protocols_is_enabled amneziawg && p_awg="true"
     protocols_is_enabled telemt && p_telemt="true"
     protocols_is_enabled mieru && p_mieru="true"
     protocols_is_enabled telemt_mtproto && p_mtproto="true"
+    protocols_is_enabled trusttunnel && p_tt="true"
 
     admin_group="$(state_get '.init.admin_user' 'root')"
     now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -167,10 +189,12 @@ protocols_save_to_config() {
         --argjson pt "$p_telemt" \
         --argjson pm "$p_mieru" \
         --argjson pmt "$p_mtproto" \
+        --argjson ptt "$p_tt" \
         '.updated_at = $now
-        | .protocols = {xray: true, naive: $pn, amneziawg: $pa, telemt: $pt, mieru: $pm, telemt_mtproto: $pmt}
+        | .protocols = {xray: true, naive: $pn, amneziawg: $pa, telemt: $pt, mieru: $pm, telemt_mtproto: $pmt, trusttunnel: $ptt}
         | (if $pn then . else del(.domains.roles.naive) end)
-        | (if $pt then . else del(.domains.roles.telemt) end)' \
+        | (if $pt then . else del(.domains.roles.telemt) end)
+        | (if $ptt then . else del(.domains.roles.trusttunnel) end)' \
         "$OMEGA_CONFIG_FILE" > "$tmp"
 
     jq empty "$tmp"
@@ -207,6 +231,7 @@ _domains_generate_neutral_set() {
     local roles=(xhttp)
     protocols_is_enabled naive && roles+=(naive)
     protocols_is_enabled telemt && roles+=(telemt)
+    protocols_is_enabled trusttunnel && roles+=(trusttunnel)
     roles+=(hysteria portal)
 
     _out_map=()
@@ -306,13 +331,15 @@ domains_save_config() {
     local hy2_d="$5"
     local portal_d="$6"
     local mode_label="$7"
+    local tt_d="${8:-}"
 
-    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" p_mtproto="false"
+    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" p_mtproto="false" p_tt="false"
     protocols_is_enabled naive && p_naive="true"
     protocols_is_enabled amneziawg && p_awg="true"
     protocols_is_enabled telemt && p_telemt="true"
     protocols_is_enabled mieru && p_mieru="true"
     protocols_is_enabled telemt_mtproto && p_mtproto="true"
+    protocols_is_enabled trusttunnel && p_tt="true"
 
     local admin_group tmp now
     admin_group="$(state_get '.init.admin_user' 'root')"
@@ -323,7 +350,8 @@ domains_save_config() {
 
     local jq_roles='({xhttp: $xhttp, hysteria: $hy2, portal: $portal}
         + (if $naive != "" then {naive: $naive} else {} end)
-        + (if $telemt != "" then {telemt: $telemt} else {} end))'
+        + (if $telemt != "" then {telemt: $telemt} else {} end)
+        + (if $tt != "" then {trusttunnel: $tt} else {} end))'
 
     if [[ -f "$OMEGA_CONFIG_FILE" ]] && jq empty "$OMEGA_CONFIG_FILE" >/dev/null 2>&1; then
         jq \
@@ -336,14 +364,16 @@ domains_save_config() {
             --arg telemt "$telemt_d" \
             --arg hy2 "$hy2_d" \
             --arg portal "$portal_d" \
+            --arg tt "$tt_d" \
             --argjson pn "$p_naive" \
             --argjson pa "$p_awg" \
             --argjson pt "$p_telemt" \
             --argjson pm "$p_mieru" \
             --argjson pmt "$p_mtproto" \
+            --argjson ptt "$p_tt" \
             ".updated_at = \$now
             | .server_ipv4 = \$ip
-            | .protocols = {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm, telemt_mtproto: \$pmt}
+            | .protocols = {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm, telemt_mtproto: \$pmt, trusttunnel: \$ptt}
             | .domains = {
                 base: \$base,
                 generation_mode: \$mode,
@@ -360,15 +390,17 @@ domains_save_config() {
             --arg telemt "$telemt_d" \
             --arg hy2 "$hy2_d" \
             --arg portal "$portal_d" \
+            --arg tt "$tt_d" \
             --argjson pn "$p_naive" \
             --argjson pa "$p_awg" \
             --argjson pt "$p_telemt" \
             --argjson pm "$p_mieru" \
             --argjson pmt "$p_mtproto" \
+            --argjson ptt "$p_tt" \
             "{
                 updated_at: \$now,
                 server_ipv4: \$ip,
-                protocols: {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm, telemt_mtproto: \$pmt},
+                protocols: {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm, telemt_mtproto: \$pmt, trusttunnel: \$ptt},
                 domains: {
                     base: \$base,
                     generation_mode: \$mode,
@@ -396,6 +428,10 @@ domains_configure_interactive() {
     if protocols_is_enabled telemt; then
         role_keys+=(telemt)
         role_titles+=("TeleMT Web Proxy")
+    fi
+    if protocols_is_enabled trusttunnel; then
+        role_keys+=(trusttunnel)
+        role_titles+=("TrustTunnel (HTTP/3 + HTTP/2)")
     fi
     role_keys+=(hysteria portal)
     role_titles+=("Xray Hysteria 2" "Портал конфигураций")
@@ -532,5 +568,6 @@ domains_configure_interactive() {
         "${role_map[telemt]:-}" \
         "${role_map[hysteria]}" \
         "${role_map[portal]}" \
-        "$gen_mode"
+        "$gen_mode" \
+        "${role_map[trusttunnel]:-}"
 }

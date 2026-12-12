@@ -66,6 +66,7 @@ _maint_status_and_audit() {
     protocols_is_enabled telemt && svcs+=(telemt.service tproxy-server.service)
     protocols_is_enabled mieru && svcs+=(mita.service)
     protocols_is_enabled telemt_mtproto && svcs+=(telemt-mtproto.service)
+    protocols_is_enabled trusttunnel && svcs+=(trusttunnel.service)
     svcs+=(omega-portal.service nftables.service fail2ban.service)
     local svc st
     for svc in "${svcs[@]}"; do
@@ -321,9 +322,10 @@ _maint_rotate_menu() {
         printf '  7. Mieru (логин и пароль Mieru)\n'
         printf '  8. Полная ротация ВСЕХ протоколов и токена портала\n'
         printf '  9. TeleMT MTProto (секрет ee, порт сохраняется)\n'
+        printf '  10. TrustTunnel (логин, пароль, TLS auth key)\n'
         printf '  0. Назад\n'
         ui_line
-        printf '%bВыберите раздел [0-9]: %b' "$UI_BOLD" "$UI_RESET"
+        printf '%bВыберите раздел [0-10]: %b' "$UI_BOLD" "$UI_RESET"
         IFS= read -r r_choice || return 0
 
         case "$r_choice" in
@@ -419,11 +421,13 @@ _maint_rotate_menu() {
                     protocols_is_enabled telemt && { secrets_ensure_telemt --rotate || return 1; }
                     protocols_is_enabled mieru && { secrets_ensure_mieru --rotate || return 1; }
                     protocols_is_enabled telemt_mtproto && { secrets_ensure_telemt_mtproto --rotate || return 1; }
+                    protocols_is_enabled trusttunnel && { secrets_ensure_trusttunnel --rotate || return 1; }
                     secrets_ensure_portal "$cur_u" "$cur_p" --rotate || return 1
                     if _maint_apply_rotated_stack 1 1 1 1 \
                         && { ! protocols_is_enabled mieru || mieru_install_and_configure; } \
                         && { ! protocols_is_enabled telemt_mtproto || telemt_mtproto_install_and_configure; } \
-                        && { { ! protocols_is_enabled mieru && ! protocols_is_enabled telemt_mtproto; } || portal_install_and_configure; }; then
+                        && { ! protocols_is_enabled trusttunnel || trusttunnel_install_and_configure --keep-port; } \
+                        && { { ! protocols_is_enabled mieru && ! protocols_is_enabled telemt_mtproto && ! protocols_is_enabled trusttunnel; } || portal_install_and_configure; }; then
                         log_success "maintenance" "Полная ротация установленных протоколов и токена портала завершена (логин/пароль портала сохранены)."
                     fi
                 fi
@@ -437,11 +441,19 @@ _maint_rotate_menu() {
                 fi
                 ui_pause
                 ;;
+            10)
+                if ! protocols_is_enabled trusttunnel && [[ ! -f "$OMEGA_TRUSTTUNNEL_CONF" ]]; then
+                    log_warning "maintenance" "TrustTunnel не установлен на этом сервере."
+                elif ui_confirm "Ротировать учётные данные TrustTunnel (порт и домен сохранятся)?" "N"; then
+                    trusttunnel_rotate_credentials
+                fi
+                ui_pause
+                ;;
             0)
                 return 0
                 ;;
             *)
-                log_warning "maintenance" "Введите число от 0 до 9."
+                log_warning "maintenance" "Введите число от 0 до 10."
                 ;;
         esac
     done
@@ -541,9 +553,10 @@ _maint_update_menu() {
         printf '  5. Обновить бинарник Mieru (mita, SHA-256)\n'
         printf '  6. Обновить ВСЁ последовательно\n'
         printf '  7. Обновить бинарник TeleMT MTProto (SHA-256, независимо от Web Proxy)\n'
+        printf '  8. Обновить бинарник TrustTunnel (SHA-256)\n'
         printf '  0. Назад\n'
         ui_line
-        printf '%bВыберите пункт [0-7]: %b' "$UI_BOLD" "$UI_RESET"
+        printf '%bВыберите пункт [0-8]: %b' "$UI_BOLD" "$UI_RESET"
         IFS= read -r u_choice || return 0
 
         case "$u_choice" in
@@ -572,12 +585,14 @@ _maint_update_menu() {
                     if protocols_is_enabled telemt; then upd_mods+=("modules/telemt.sh"); fi
                     if protocols_is_enabled mieru; then upd_mods+=("modules/mieru.sh"); fi
                     if protocols_is_enabled telemt_mtproto; then upd_mods+=("modules/telemt_mtproto.sh"); fi
+                    if protocols_is_enabled trusttunnel; then upd_mods+=("modules/trusttunnel.sh"); fi
                     if _maint_require_modules "${upd_mods[@]}"; then
                         _maint_update_geodata \
                             && _maint_update_xray \
                             && { ! protocols_is_enabled telemt || _maint_update_telemt; } \
                             && { ! protocols_is_enabled mieru || mieru_update_binary; } \
                             && { ! protocols_is_enabled telemt_mtproto || telemt_mtproto_update_binary; } \
+                            && { ! protocols_is_enabled trusttunnel || trusttunnel_update; } \
                             && _maint_update_caddy
                     fi
                 fi
@@ -591,8 +606,16 @@ _maint_update_menu() {
                 fi
                 ui_pause
                 ;;
+            8)
+                if ! protocols_is_enabled trusttunnel && [[ ! -x "$OMEGA_TRUSTTUNNEL_BIN" ]]; then
+                    log_warning "maintenance" "TrustTunnel не установлен на этом сервере."
+                else
+                    ui_confirm "Обновить бинарник TrustTunnel (с сохранением конфигов)?" "Y" && _maint_require_modules "modules/trusttunnel.sh" "modules/portal.sh" && trusttunnel_update
+                fi
+                ui_pause
+                ;;
             0) return 0 ;;
-            *) log_warning "maintenance" "Введите число от 0 до 7." ;;
+            *) log_warning "maintenance" "Введите число от 0 до 8." ;;
         esac
     done
 }
@@ -727,6 +750,16 @@ _maint_show_access_summary() {
     else
         printf '  TeleMT MTProto:     [отключён]\n'
     fi
+    if protocols_is_enabled trusttunnel; then
+        local tt_p tt_h
+        tt_p="$(secrets_get '.trusttunnel.port')"
+        tt_h="$(secrets_get '.trusttunnel.hostname')"
+        [[ "$tt_p" == "null" || -z "$tt_p" ]] && tt_p="-"
+        [[ "$tt_h" == "null" || -z "$tt_h" ]] && tt_h="-"
+        printf '  TrustTunnel:        порт %s/TCP+UDP (HTTP/3+HTTP/2, SNI: %s)\n' "$tt_p" "$tt_h"
+    else
+        printf '  TrustTunnel:        [отключён]\n'
+    fi
     ui_line
     if [[ -n "$sub_tok" && "$portal_d" != "-" ]]; then
         printf '  HAPP JSON URL:      https://%s/sub/happ/%s\n' "$portal_d" "$sub_tok"
@@ -754,9 +787,10 @@ maintenance_menu_run() {
         printf '  7. Сводка доступов, доменов и URL подписок\n'
         printf '  8. Управление Mieru (установка, служба, обновление, удаление)\n'
         printf '  9. Управление TeleMT MTProto (установка, служба, обновление, удаление)\n'
+        printf '  10. Управление TrustTunnel (установка, служба, обновление, удаление)\n'
         printf '  0. Вернуться в главное меню\n'
         ui_line
-        printf '%bВыберите раздел [0-9]: %b' "$UI_BOLD" "$UI_RESET"
+        printf '%bВыберите раздел [0-10]: %b' "$UI_BOLD" "$UI_RESET"
         IFS= read -r m_choice || return 0
 
         case "$m_choice" in
@@ -772,6 +806,9 @@ maintenance_menu_run() {
                 fi
                 if protocols_is_enabled telemt_mtproto || [[ -f "${OMEGA_TELEMT_MTPROTO_CONF:-/etc/telemt-mtproto/config.toml}" ]]; then
                     rot_mods+=("modules/telemt_mtproto.sh")
+                fi
+                if protocols_is_enabled trusttunnel || [[ -f "${OMEGA_TRUSTTUNNEL_CONF:-/etc/trusttunnel/vpn.toml}" ]]; then
+                    rot_mods+=("modules/trusttunnel.sh")
                 fi
                 if _maint_require_modules "${rot_mods[@]}"; then
                     _maint_rotate_menu
@@ -796,8 +833,15 @@ maintenance_menu_run() {
                     ui_pause
                 fi
                 ;;
+            10)
+                if _maint_require_modules "modules/trusttunnel.sh" "modules/portal.sh"; then
+                    trusttunnel_menu_run
+                else
+                    ui_pause
+                fi
+                ;;
             0) return 0 ;;
-            *) log_warning "maintenance" "Некорректный выбор. Введите число от 0 до 9." ;;
+            *) log_warning "maintenance" "Некорректный выбор. Введите число от 0 до 10." ;;
         esac
     done
 }

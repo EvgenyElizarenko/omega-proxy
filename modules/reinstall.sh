@@ -10,7 +10,7 @@ _reinstall_clean_dir_contents() {
 _reinstall_stop_proxy_services() {
     local awg_unit="awg-quick@${OMEGA_AWG_IFACE:-awg0}.service"
     local svc
-    for svc in omega-portal.service tproxy-server.service telemt.service "$awg_unit" xray.service caddy.service; do
+    for svc in omega-portal.service trusttunnel.service telemt-mtproto.service mita.service tproxy-server.service telemt.service "$awg_unit" xray.service caddy.service; do
         systemctl stop "$svc" 2>/dev/null || true
     done
 }
@@ -22,6 +22,9 @@ _reinstall_restart_all_services() {
     for svc in nftables.service fail2ban.service xray.service "$awg_unit" telemt.service tproxy-server.service omega-portal.service caddy.service; do
         systemctl restart "$svc" 2>/dev/null || log_warning "reinstall" "Не удалось перезапустить ${svc}."
     done
+    if protocols_is_enabled trusttunnel && systemctl is-enabled --quiet trusttunnel.service 2>/dev/null; then
+        systemctl restart trusttunnel.service 2>/dev/null || log_warning "reinstall" "Не удалось перезапустить trusttunnel.service."
+    fi
 }
 
 _reinstall_offer_rollback() {
@@ -108,6 +111,14 @@ _reinstall_run_stack_pipeline() {
         fi
     elif ! protocols_is_enabled telemt; then
         state_update_jq '.proxy.components.telemt_mtproto = "disabled"'
+    fi
+    if protocols_is_enabled trusttunnel; then
+        if ! trusttunnel_install_and_configure --keep-port; then
+            _reinstall_offer_rollback "$bak_id" "TrustTunnel"
+            return 1
+        fi
+    else
+        state_update_jq '.proxy.components.trusttunnel = "disabled"'
     fi
     if ! decoys_install_and_configure "$force_theme"; then
         _reinstall_offer_rollback "$bak_id" "Единое оформление сайтов (Decoys)"
@@ -262,6 +273,8 @@ _reinstall_mode_full_scratch() {
     rm -f "$OMEGA_AWG_CONF"
     rm -f "${OMEGA_TELEMT_ETC_DIR}/telemt.toml"
     _reinstall_clean_dir_contents "$OMEGA_TPROXY_ETC_DIR"
+    _reinstall_clean_dir_contents "$OMEGA_TRUSTTUNNEL_ETC_DIR"
+    _reinstall_clean_dir_contents "$OMEGA_TRUSTTUNNEL_CERT_DIR"
     _reinstall_clean_dir_contents "$OMEGA_PORTAL_ETC_DIR"
     _reinstall_clean_dir_contents "$OMEGA_WWW_DIR"
 
@@ -283,7 +296,7 @@ _reinstall_mode_full_scratch() {
         .proxy.installed = false
         | .proxy.status = "reinstalling"
         | .proxy.components = {}
-        | del(.components.decoys, .components.portal, .components.amneziawg, .xray_client)
+        | del(.components.decoys, .components.portal, .components.amneziawg, .components.trusttunnel, .xray_client)
     '
 
     if [[ "$rebuild_bins" -eq 1 ]]; then
@@ -326,6 +339,9 @@ _reinstall_require_enabled_stack() {
     if protocols_is_enabled mieru || [[ -x "${OMEGA_MIERU_BIN:-/usr/local/bin/mita}" ]]; then
         mods+=("modules/mieru.sh")
     fi
+    if protocols_is_enabled trusttunnel || [[ -x "${OMEGA_TRUSTTUNNEL_BIN:-/opt/trusttunnel/bin/trusttunnel_endpoint}" ]]; then
+        mods+=("modules/trusttunnel.sh")
+    fi
     _reinstall_require_modules "${mods[@]}"
 }
 
@@ -343,9 +359,10 @@ _reinstall_mode_component() {
         printf '  6. Портал авторизации и конфигов (omega-portal + Fail2ban)\n'
         printf '  7. Mieru (TCP/UDP, DIRECT или Xray SOCKS5)\n'
         printf '  8. TeleMT MTProto (Fake-TLS ee + Self-SNI-Steal)\n'
+        printf '  9. TrustTunnel (HTTP/3 QUIC + HTTP/2 TLS)\n'
         printf '  0. Назад\n'
         ui_line
-        printf '%bВыберите компонент [0-8]: %b' "$UI_BOLD" "$UI_RESET"
+        printf '%bВыберите компонент [0-9]: %b' "$UI_BOLD" "$UI_RESET"
         IFS= read -r c_choice || return 0
 
         case "$c_choice" in
@@ -463,11 +480,22 @@ _reinstall_mode_component() {
                 fi
                 ui_pause
                 ;;
+            9)
+                if ! protocols_is_enabled trusttunnel && [[ ! -x "$OMEGA_TRUSTTUNNEL_BIN" ]]; then
+                    log_warning "reinstall" "TrustTunnel не установлен на этом сервере. Установить его можно через Пункт 3 -> 10 -> 1."
+                elif ui_confirm "Переустановить TrustTunnel (перезагрузить бинарник и пересобрать конфиги)?" "Y"; then
+                    _reinstall_require_modules "modules/trusttunnel.sh" "modules/portal.sh" || { ui_pause; continue; }
+                    if trusttunnel_install_and_configure --force-bin && portal_install_and_configure; then
+                        log_success "reinstall" "TrustTunnel переустановлен и синхронизирован с порталом и подпиской Karing."
+                    fi
+                fi
+                ui_pause
+                ;;
             0)
                 return 0
                 ;;
             *)
-                log_warning "reinstall" "Введите число от 0 до 8."
+                log_warning "reinstall" "Введите число от 0 до 9."
                 ;;
         esac
     done
@@ -496,7 +524,7 @@ reinstall_menu_run() {
                 _reinstall_require_modules \
                     "modules/caddy.sh" "modules/xray.sh" "modules/amneziawg.sh" \
                     "modules/telemt.sh" "modules/telemt_mtproto.sh" "modules/mieru.sh" \
-                    "modules/decoys.sh" "modules/portal.sh" \
+                    "modules/trusttunnel.sh" "modules/decoys.sh" "modules/portal.sh" \
                     && _reinstall_mode_full_scratch
                 ui_pause
                 ;;

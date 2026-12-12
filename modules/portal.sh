@@ -399,12 +399,13 @@ def render_dashboard_page(theme: dict) -> bytes:
     happ_url = html.escape(c["happ_url"])
     karing_sub_url = html.escape(c["karing_sub_url"])
     karing_url = html.escape(c["karing_url"])
-    en = CFG.get("enabled_protocols") or {"xray": True, "naive": True, "amneziawg": True, "telemt": True, "mieru": False, "telemt_mtproto": False}
+    en = CFG.get("enabled_protocols") or {"xray": True, "naive": True, "amneziawg": True, "telemt": True, "mieru": False, "telemt_mtproto": False, "trusttunnel": False}
     en_naive = bool(en.get("naive", True))
     en_awg = bool(en.get("amneziawg", True))
     en_telemt = bool(en.get("telemt", True))
     en_mieru = bool(en.get("mieru", False))
     en_mtproto = bool(en.get("telemt_mtproto", False))
+    en_tt = bool(en.get("trusttunnel", False))
 
     vless_uri = html.escape(c["vless_uri"])
     vless_grpc_uri = html.escape(c.get("vless_grpc_uri", ""))
@@ -428,6 +429,13 @@ def render_dashboard_page(theme: dict) -> bytes:
     mtproto_tme = html.escape(c.get("telemt_mtproto_tme_url", ""))
     mtproto_port = html.escape(str(c.get("telemt_mtproto_port", "")))
     mtproto_sni = html.escape(c.get("telemt_mtproto_sni", ""))
+    tt_deeplink = html.escape(c.get("trusttunnel_deeplink", ""))
+    tt_toml = html.escape(c.get("trusttunnel_toml", ""))
+    tt_host = html.escape(c.get("trusttunnel_hostname", ""))
+    tt_addr = html.escape(c.get("trusttunnel_address", ""))
+    tt_user = html.escape(c.get("trusttunnel_user", ""))
+    tt_pass = html.escape(c.get("trusttunnel_password", ""))
+    tt_crak = html.escape(c.get("trusttunnel_crak", ""))
 
     show_naive = bool(en_naive and naive_uri)
     show_mieru = bool(en_mieru and (mieru_tcp_uri or mieru_udp_uri or mieru_uri or mieru_json))
@@ -435,20 +443,51 @@ def render_dashboard_page(theme: dict) -> bytes:
     show_telemt = bool(en_telemt and telemt_tg)
     show_mtproto = bool(en_mtproto and mtproto_tg)
     show_tg = show_telemt or show_mtproto
+    show_tt = bool(en_tt and (tt_deeplink or tt_toml))
 
     tab_btn_nm = '      <button type="button" class="tab-btn" data-tab-target="tab-naive-mieru">NaiveProxy / Mieru</button>\n' if show_nm else ""
     tab_btn_tg = '      <button type="button" class="tab-btn" data-tab-target="tab-telegram">Telegram</button>\n' if show_tg else ""
+    tab_btn_tt = '      <button type="button" class="tab-btn" data-tab-target="tab-trusttunnel">TrustTunnel</button>\n' if show_tt else ""
     tab_btn_awg = (
         '      <button type="button" class="tab-btn" data-tab-target="tab-awg">AmneziaWG 3.1</button>\n'
         '      <button type="button" class="tab-btn" data-tab-target="tab-awg-routing">Amnezia Routing</button>\n'
     ) if en_awg else ""
 
+    tt_crak_row = f"\n          <tr><th>TLS Auth Key</th><td><code>{tt_crak}</code></td></tr>" if tt_crak else ""
+    sec_tt = f"""
+    <section class="card tab-panel" id="tab-trusttunnel">
+      <h2>TrustTunnel</h2>
+      <div class="sub-card">
+        <strong>Deep Link (<code>tt://</code>)</strong>
+        <div class="code-box" id="code-tt-link">{tt_deeplink}</div>
+        <div class="actions-row">
+          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-tt-link">Copy tt:// Link</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/trusttunnel" data-qr-title="TrustTunnel">QR</button>
+        </div>
+        <table class="kv-table">
+          <tr><th>Host / SNI</th><td>{tt_host}</td></tr>
+          <tr><th>Address / Port</th><td>{tt_addr}</td></tr>
+          <tr><th>Transport</th><td>HTTP/3 (QUIC) / HTTP/2 (TLS)</td></tr>
+          <tr><th>Username</th><td>{tt_user}</td></tr>
+          <tr><th>Password</th><td>{tt_pass}</td></tr>{tt_crak_row}
+        </table>
+      </div>
+      <div class="sub-card" style="margin-bottom:0;">
+        <strong>Client Configuration (<code>trusttunnel_client.toml</code>)</strong>
+        <div class="actions-row" style="margin-top:10px;">
+          <a class="btn btn-primary btn-sm" href="/download/trusttunnel_client.toml">Download .toml File</a>
+          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-tt-toml">Copy TOML</button>
+        </div>
+        <div class="code-box" id="code-tt-toml" style="margin-bottom:0;">{tt_toml}</div>
+      </div>
+    </section>
+""" if show_tt else ""
+
     sec_awg = f"""
     <section class="card tab-panel" id="tab-awg">
-      <h2>AmneziaWG 3.1 (MTU 1280 + HeaderProtection)</h2>
+      <h2>AmneziaWG 3.1</h2>
       <div class="sub-card">
-        <strong>AmneziaVPN Key (Base64 <code>vpn://</code>)</strong>
-        <p class="subtitle" style="margin:6px 0 10px;">Paste directly into AmneziaVPN (&ldquo;I have the data to connect&rdquo; &rarr; Key). Uses compatible <code>I1 = &lt;b 0xc700000001&gt;&lt;r 32&gt;</code> without <code>&lt;c&gt;</code>/<code>&lt;t&gt;</code> tags.</p>
+        <strong>AmneziaVPN Key (<code>vpn://</code>)</strong>
         <div class="code-box" id="code-awg-vpn">{awg_vpn_uri}</div>
         <div class="actions-row" style="margin-bottom:0;">
           <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-awg-vpn">Copy vpn:// Key</button>
@@ -457,7 +496,7 @@ def render_dashboard_page(theme: dict) -> bytes:
       </div>
 
       <div class="sub-card" style="margin-bottom:0;">
-        <strong>Raw Configuration File (<code>.conf</code>)</strong>
+        <strong>Configuration File (<code>.conf</code>)</strong>
         <div class="actions-row" style="margin-top:10px;">
           <a class="btn btn-primary btn-sm" href="/download/amneziawg.conf">Download .conf File</a>
           <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-awg">Copy .conf</button>
@@ -467,15 +506,9 @@ def render_dashboard_page(theme: dict) -> bytes:
     </section>
 
     <section class="card tab-panel" id="tab-awg-routing">
-      <h2>AmneziaVPN Split Tunneling (Routing Rules)</h2>
-      <div class="alert-info">
-        Импорт в <strong>AmneziaVPN &rarr; Настройки &rarr; Раздельное туннелирование &rarr; Сайты</strong>: выберите режим <strong>&laquo;Адреса из списка не должны открываться через VPN&raquo;</strong>, нажмите <strong>&vellip; &rarr; Заменить список сайтов</strong> и загрузите скачанный файл.
-      </div>
-
+      <h2>Amnezia Routing</h2>
       <div class="sub-card">
         <strong>1. amnezia.json</strong>
-        <p class="subtitle" style="margin:6px 0 4px;">2000+ доменов российских сервисов + локальные зоны (localhost, lan, home.arpa)</p>
-        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Точечный обход: только известные RU-сервисы идут мимо VPN.</p>
         <div class="code-box" id="code-amz-domains">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia.json</div>
         <div class="actions-row" style="margin-bottom:0;">
           <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia.json" target="_blank" rel="noopener noreferrer">Download amnezia.json</a>
@@ -485,8 +518,6 @@ def render_dashboard_page(theme: dict) -> bytes:
 
       <div class="sub-card">
         <strong>2. amnezia-ip-lite.json</strong>
-        <p class="subtitle" style="margin:6px 0 4px;">~650 IPv4-подсетей &mdash; только сети, где реально живут сервисы из наших категорий</p>
-        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Android и iOS. Компактный и точный: работает там, где полный IP-список не поднимается.</p>
         <div class="code-box" id="code-amz-ip-lite">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip-lite.json</div>
         <div class="actions-row" style="margin-bottom:0;">
           <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip-lite.json" target="_blank" rel="noopener noreferrer">Download amnezia-ip-lite.json</a>
@@ -496,8 +527,6 @@ def render_dashboard_page(theme: dict) -> bytes:
 
       <div class="sub-card" style="margin-bottom:0;">
         <strong>3. amnezia-ip.json</strong>
-        <p class="subtitle" style="margin:6px 0 4px;">12 800+ IPv4-подсетей (CIDR) &mdash; весь российский сегмент интернета</p>
-        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Десктоп, максимальное покрытие: любой RU-адрес идёт напрямую.</p>
         <div class="code-box" id="code-amz-ip">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip.json</div>
         <div class="actions-row" style="margin-bottom:0;">
           <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip.json" target="_blank" rel="noopener noreferrer">Download amnezia-ip.json</a>
@@ -668,7 +697,7 @@ def render_dashboard_page(theme: dict) -> bytes:
     <div class="tabs-bar" role="tablist">
       <button type="button" class="tab-btn active" data-tab-target="tab-subs">Subscriptions (HAPP / Karing)</button>
       <button type="button" class="tab-btn" data-tab-target="tab-xray">XRAY</button>
-{tab_btn_nm}{tab_btn_tg}{tab_btn_awg}    </div>
+{tab_btn_nm}{tab_btn_tg}{tab_btn_tt}{tab_btn_awg}    </div>
 
     <section class="card tab-panel active" id="tab-subs">
       <h2>Subscriptions (HAPP / Karing)</h2>
@@ -730,7 +759,7 @@ def render_dashboard_page(theme: dict) -> bytes:
         </table>
       </div>
     </section>
-{sec_nm}{sec_tg}{sec_awg}  </main>
+{sec_nm}{sec_tg}{sec_tt}{sec_awg}  </main>
 
   <div class="modal-backdrop" id="qrModal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
     <div class="modal-box">
@@ -913,6 +942,18 @@ class PortalHandler(http.server.BaseHTTPRequestHandler):
                 )
                 return
 
+            if path == "/download/trusttunnel_client.toml":
+                if not CFG.get("enabled_protocols", {}).get("trusttunnel", False) or not CFG["clients"].get("trusttunnel_toml"):
+                    self._send(404, b"Not found", "text/plain; charset=utf-8")
+                    return
+                body = CFG["clients"]["trusttunnel_toml"].encode("utf-8")
+                self._send(
+                    200,
+                    body,
+                    "application/octet-stream",
+                    [("Content-Disposition", 'attachment; filename="trusttunnel_client.toml"')],
+                )
+                return
 
             self._send(200, render_dashboard_page(load_theme()), "text/html; charset=utf-8")
             return
@@ -1026,7 +1067,9 @@ import base64
 import hashlib
 import json
 import os
+import re
 import struct
+import subprocess
 import sys
 import urllib.parse
 import zlib
@@ -1048,12 +1091,14 @@ if "protocols" in ocfg and isinstance(ocfg["protocols"], dict):
     en_telemt = bool(ocfg["protocols"].get("telemt", False))
     en_mieru = bool(ocfg["protocols"].get("mieru", False))
     en_mtproto = bool(ocfg["protocols"].get("telemt_mtproto", False))
+    en_tt = bool(ocfg["protocols"].get("trusttunnel", False))
 else:
     en_naive = True
     en_awg = True
     en_telemt = True
     en_mieru = False
     en_mtproto = False
+    en_tt = False
 
 domains = ocfg["domains"]
 roles = domains["roles"]
@@ -1061,6 +1106,7 @@ base_d = domains["base"]
 xhttp_d = roles["xhttp"]
 naive_d = roles.get("naive", "") if en_naive else ""
 telemt_d = roles.get("telemt", "") if en_telemt else ""
+tt_d = roles.get("trusttunnel", "") if en_tt else ""
 hy2_d = roles["hysteria"]
 portal_d = roles["portal"]
 
@@ -1510,12 +1556,66 @@ else:
     mieru_json = ""
     mieru_ports_str = ""
 
+tt_sec = sec.get("trusttunnel") or {}
+tt_deeplink = ""
+tt_toml = ""
+tt_host = ""
+tt_addr = ""
+tt_user = ""
+tt_pass = ""
+tt_crak = ""
+
+if en_tt:
+    tt_user = str(tt_sec.get("user") or "")
+    tt_pass = str(tt_sec.get("password") or "")
+    tt_port = str(tt_sec.get("port") or "")
+    tt_host = str(tt_sec.get("hostname") or tt_d or hy2_d or "")
+    tt_crak = str(tt_sec.get("client_random_auth_key") or "")
+    tt_tls_prof = str(tt_sec.get("tls_profile") or "")
+    tt_addr = f"{pub_ip}:{tt_port}" if (pub_ip and tt_port) else ""
+
+    tt_bin = "/opt/trusttunnel/bin/trusttunnel_endpoint"
+    tt_vpn_cfg = "/etc/trusttunnel/vpn.toml"
+    tt_hosts_cfg = "/etc/trusttunnel/hosts.toml"
+    if tt_user and tt_addr and os.path.isfile(tt_bin) and os.path.isfile(tt_vpn_cfg) and os.path.isfile(tt_hosts_cfg):
+        base_cmd = [
+            tt_bin,
+            tt_vpn_cfg,
+            tt_hosts_cfg,
+            "-c", tt_user,
+            "-a", tt_addr,
+            "--name", "Omega-TrustTunnel",
+            "--dns-upstream", "tls://1.1.1.1",
+            "--dns-upstream", "tls://8.8.8.8",
+        ]
+        if tt_crak:
+            base_cmd.extend(["--client-random-auth-key", tt_crak])
+        if tt_tls_prof:
+            base_cmd.extend(["--tls-profile", tt_tls_prof])
+
+        try:
+            r_dl = subprocess.run(base_cmd + ["--format", "deeplink"], capture_output=True, text=True, timeout=10, check=False)
+            if r_dl.returncode == 0 and r_dl.stdout:
+                m_tt = re.search(r"tt://\?[A-Za-z0-9_=-]+", r_dl.stdout)
+                if m_tt:
+                    tt_deeplink = m_tt.group(0)
+        except Exception:
+            tt_deeplink = ""
+
+        try:
+            r_tm = subprocess.run(base_cmd + ["--format", "toml"], capture_output=True, text=True, timeout=10, check=False)
+            if r_tm.returncode == 0 and r_tm.stdout:
+                tt_toml = r_tm.stdout.strip() + "\n"
+        except Exception:
+            tt_toml = ""
+
 karing_uris = (
     [vless_uri]
     + ([vless_grpc_uri] if vless_grpc_uri else [])
     + [hy2_uri]
     + ([naive_uri] if en_naive and naive_uri else [])
     + (mieru_karing_uris if en_mieru else [])
+    + ([tt_deeplink] if en_tt and tt_deeplink else [])
 )
 karing_raw = "\n".join(karing_uris) + "\n"
 karing_sub_b64 = base64.b64encode(karing_raw.encode("utf-8")).decode("ascii")
@@ -1698,6 +1798,8 @@ if en_mieru and mieru_tcp_uri:
     qr_targets["mieru-tcp"] = mieru_tcp_uri
 if en_mieru and mieru_udp_uri:
     qr_targets["mieru-udp"] = mieru_udp_uri
+if en_tt and tt_deeplink:
+    qr_targets["trusttunnel"] = tt_deeplink
 
 payload = {
     "enabled_protocols": {
@@ -1707,6 +1809,7 @@ payload = {
         "telemt": en_telemt,
         "mieru": en_mieru,
         "telemt_mtproto": en_mtproto,
+        "trusttunnel": en_tt,
     },
     "domains": {"base": base_d, "portal": portal_d},
     "auth": {
@@ -1753,6 +1856,14 @@ payload = {
         "mieru_transport": m_tr,
         "mieru_ports": mieru_ports_str,
         "mieru_egress": m_egress,
+        "trusttunnel_domain": tt_host,
+        "trusttunnel_deeplink": tt_deeplink,
+        "trusttunnel_toml": tt_toml,
+        "trusttunnel_hostname": tt_host,
+        "trusttunnel_address": tt_addr,
+        "trusttunnel_user": tt_user,
+        "trusttunnel_password": tt_pass,
+        "trusttunnel_crak": tt_crak,
     },
     "qr_targets": qr_targets,
 }

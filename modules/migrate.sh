@@ -48,6 +48,9 @@ _migrate_restart_all_services() {
     if protocols_is_enabled telemt_mtproto && systemctl is-enabled --quiet telemt-mtproto.service 2>/dev/null; then
         systemctl restart telemt-mtproto.service 2>/dev/null || log_warning "migrate" "Не удалось перезапустить telemt-mtproto.service."
     fi
+    if protocols_is_enabled trusttunnel && systemctl is-enabled --quiet trusttunnel.service 2>/dev/null; then
+        systemctl restart trusttunnel.service 2>/dev/null || log_warning "migrate" "Не удалось перезапустить trusttunnel.service."
+    fi
 }
 
 _migrate_offer_rollback() {
@@ -293,6 +296,12 @@ _migrate_mode_domain() {
             return 1
         fi
     fi
+    if protocols_is_enabled trusttunnel; then
+        if ! trusttunnel_install_and_configure --keep-port; then
+            _migrate_offer_rollback "$bak_id" "TrustTunnel (TLS/SNI)"
+            return 1
+        fi
+    fi
     if ! decoys_install_and_configure 1; then
         _migrate_offer_rollback "$bak_id" "Публикация сайтов на новых доменах"
         return 1
@@ -392,6 +401,12 @@ _migrate_mode_ip_and_domain() {
             return 1
         fi
     fi
+    if protocols_is_enabled trusttunnel; then
+        if ! trusttunnel_install_and_configure --keep-port; then
+            _migrate_offer_rollback "$bak_id" "TrustTunnel (TLS/SNI)"
+            return 1
+        fi
+    fi
     if ! decoys_install_and_configure 1; then
         _migrate_offer_rollback "$bak_id" "Публикация сайтов на новых доменах"
         return 1
@@ -445,6 +460,7 @@ migrate_menu_run() {
                 local dom_mods=("modules/caddy.sh" "modules/xray.sh" "modules/decoys.sh" "modules/portal.sh")
                 if protocols_is_enabled telemt; then dom_mods+=("modules/telemt.sh"); fi
                 if protocols_is_enabled telemt_mtproto; then dom_mods+=("modules/telemt_mtproto.sh"); fi
+                if protocols_is_enabled trusttunnel; then dom_mods+=("modules/trusttunnel.sh"); fi
                 _migrate_require_modules "${dom_mods[@]}" && _migrate_mode_domain
                 ui_pause
                 ;;
@@ -453,6 +469,7 @@ migrate_menu_run() {
                 if protocols_is_enabled amneziawg; then both_mods+=("modules/amneziawg.sh"); fi
                 if protocols_is_enabled telemt; then both_mods+=("modules/telemt.sh"); fi
                 if protocols_is_enabled telemt_mtproto; then both_mods+=("modules/telemt_mtproto.sh"); fi
+                if protocols_is_enabled trusttunnel; then both_mods+=("modules/trusttunnel.sh"); fi
                 _migrate_require_modules "${both_mods[@]}" && _migrate_mode_ip_and_domain
                 ui_pause
                 ;;

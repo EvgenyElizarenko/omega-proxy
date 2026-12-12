@@ -36,7 +36,7 @@
 Connect to your fresh server as `root` and run this command:
 
 ```bash
-mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc8/omega-proxy.sh -o omega-proxy.sh && chmod 0750 omega-proxy.sh && ./omega-proxy.sh
+mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc9/omega-proxy.sh -o omega-proxy.sh && chmod 0750 omega-proxy.sh && ./omega-proxy.sh
 ```
 
 ### Basic Setup Flow
@@ -70,5 +70,6 @@ All technical details are organized in separate guides:
 - [Operations, Backups & Migration](docs/OPERATIONS.md) — maintenance menu, key rotation, reinstall modes, IP/domain migration, and encrypted `age` backups.
 - [Mieru Guide](docs/MIERU.md) — dedicated technical reference for Mieru (`mita`).
 - [TeleMT MTProto Guide](docs/TELEMT_MTPROTO.md) — dedicated technical reference for standalone TeleMT MTProto.
+- [TrustTunnel Guide](docs/TRUSTTUNNEL.md) — dedicated technical reference for TrustTunnel (HTTP/3 + HTTP/2).
 - [Troubleshooting](docs/TROUBLESHOOTING.md) — diagnostics, logs, firewall checks, and common issues.
 - [Security Policy](SECURITY.md) — threat model, integrity verification, and vulnerability reporting.

@@ -366,3 +366,31 @@ secrets_ensure_telemt_mtproto() {
         })
     ' --arg s "$mt_sec"
 }
+
+# Гарантирует наличие учётных данных TrustTunnel (при --rotate сохраняет порт и tls_profile)
+# shellcheck disable=SC2120
+secrets_ensure_trusttunnel() {
+    local rotate="${1:-}"
+    secrets_init_vault
+    if [[ "$rotate" != "--rotate" \
+        && -n "$(secrets_get '.trusttunnel.user')" \
+        && -n "$(secrets_get '.trusttunnel.password')" ]]; then
+        return 0
+    fi
+    local tt_user tt_pass cur_crak new_crak=""
+    tt_user="tt$(secrets_gen_alnum 10 | tr '[:upper:]' '[:lower:]')"
+    tt_pass="$(secrets_gen_alnum 24)"
+    cur_crak="$(secrets_get '.trusttunnel.client_random_auth_key')"
+    if [[ -n "$cur_crak" ]]; then
+        new_crak="$(secrets_gen_hex 16 | tr '[:upper:]' '[:lower:]')"
+    fi
+    secrets_update_jq '
+        .trusttunnel = ((.trusttunnel // {}) + {
+            user: $u,
+            password: $p,
+            port: ((.trusttunnel.port // 10443)),
+            tls_profile: ((.trusttunnel.tls_profile // "")),
+            client_random_auth_key: $crak
+        })
+    ' --arg u "$tt_user" --arg p "$tt_pass" --arg crak "$new_crak"
+}

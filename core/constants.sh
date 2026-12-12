@@ -3,7 +3,7 @@
 # shellcheck disable=SC2034
 
 readonly OMEGA_APP_NAME="Omega_Proxy"
-readonly OMEGA_VERSION="1.0.0-rc8"
+readonly OMEGA_VERSION="1.0.0-rc9"
 readonly OMEGA_SCHEMA_VERSION=1
 
 readonly OMEGA_ETC_DIR="/etc/omega-proxy"
@@ -62,6 +62,19 @@ readonly OMEGA_TELEMT_MTPROTO_NFT_FILE="/etc/nftables.d/tables/50-telemt-mtproto
 readonly OMEGA_TELEMT_MTPROTO_UNIT="/etc/systemd/system/telemt-mtproto.service"
 readonly OMEGA_TELEMT_MTPROTO_USER="telemt-mtproto"
 readonly OMEGA_TELEMT_MTPROTO_DEFAULT_PORT="8443"
+readonly OMEGA_TRUSTTUNNEL_OPT_DIR="/opt/trusttunnel"
+readonly OMEGA_TRUSTTUNNEL_BIN="/opt/trusttunnel/bin/trusttunnel_endpoint"
+readonly OMEGA_TRUSTTUNNEL_ETC_DIR="/etc/trusttunnel"
+readonly OMEGA_TRUSTTUNNEL_CONF="/etc/trusttunnel/vpn.toml"
+readonly OMEGA_TRUSTTUNNEL_HOSTS="/etc/trusttunnel/hosts.toml"
+readonly OMEGA_TRUSTTUNNEL_CREDS="/etc/trusttunnel/credentials.toml"
+readonly OMEGA_TRUSTTUNNEL_RULES="/etc/trusttunnel/rules.toml"
+readonly OMEGA_TRUSTTUNNEL_VAR_DIR="/var/lib/trusttunnel"
+readonly OMEGA_TRUSTTUNNEL_CERT_DIR="/var/lib/trusttunnel/cert"
+readonly OMEGA_TRUSTTUNNEL_NFT_FILE="/etc/nftables.d/tables/60-trusttunnel.nft"
+readonly OMEGA_TRUSTTUNNEL_UNIT="/etc/systemd/system/trusttunnel.service"
+readonly OMEGA_TRUSTTUNNEL_USER="trusttunnel"
+readonly OMEGA_TRUSTTUNNEL_DEFAULT_PORT="10443"
 readonly OMEGA_PORTAL_USER="omega-portal"
 readonly OMEGA_PORTAL_ETC_DIR="/etc/omega-portal"
 readonly OMEGA_PORTAL_CONF="/etc/omega-portal/portal.json"

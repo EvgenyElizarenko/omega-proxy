@@ -48,6 +48,9 @@ _backup_collect_paths() {
         "etc/telemt-mtproto"
         "etc/systemd/system/telemt-mtproto.service"
         "var/lib/telemt-mtproto/tlsfront"
+        "etc/trusttunnel"
+        "etc/systemd/system/trusttunnel.service"
+        "var/lib/trusttunnel"
     )
     local rel
     for rel in "${candidates[@]}"; do

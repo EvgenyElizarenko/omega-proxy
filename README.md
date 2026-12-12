@@ -36,7 +36,7 @@
 Подключитесь к чистому серверу под `root` и выполните команду:
 
 ```bash
-mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc8/omega-proxy.sh -o omega-proxy.sh && chmod 0750 omega-proxy.sh && ./omega-proxy.sh
+mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc9/omega-proxy.sh -o omega-proxy.sh && chmod 0750 omega-proxy.sh && ./omega-proxy.sh
 ```
 
 ### Порядок установки
@@ -70,5 +70,6 @@ mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.git
 - [Эксплуатация, резервные копии и миграция](docs/OPERATIONS.md) — меню обслуживания, ротация ключей, режимы переустановки, смена IP/домена и шифрованные бэкапы `age`.
 - [Руководство по Mieru](docs/MIERU.md) — отдельная техническая документация по Mieru (`mita`).
 - [Руководство по TeleMT MTProto](docs/TELEMT_MTPROTO.md) — отдельная техническая документация по изолированному TeleMT MTProto.
+- [Руководство по TrustTunnel](docs/TRUSTTUNNEL.md) — отдельная техническая документация по TrustTunnel (HTTP/3 + HTTP/2).
 - [Диагностика и устранение неполадок](docs/TROUBLESHOOTING.md) — проверка служб, журналов, файрвола и решение частых проблем.
 - [Политика безопасности](SECURITY.md) — модель защиты, контроль целостности и порядок сообщения об уязвимостях.

@@ -10,10 +10,10 @@ unset HISTFILE
 OMEGA_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly OMEGA_ROOT
 
-# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc8)
-readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc8"
+# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc9)
+readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc9"
 readonly OMEGA_REMOTE_REPO="${OMEGA_REMOTE_REPO:-EvgenyElizarenko/omega-proxy}"
-readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc8}"
+readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc9}"
 readonly OMEGA_REMOTE_BASE_URL="${OMEGA_REMOTE_BASE_URL:-https://raw.githubusercontent.com/${OMEGA_REMOTE_REPO}/${OMEGA_REMOTE_REF}}"
 readonly OMEGA_FETCH_RETRIES="${OMEGA_FETCH_RETRIES:-3}"
 readonly OMEGA_FETCH_CONNECT_TIMEOUT="${OMEGA_FETCH_CONNECT_TIMEOUT:-10}"
@@ -22,15 +22,15 @@ readonly OMEGA_FETCH_MIN_FREE_KB="${OMEGA_FETCH_MIN_FREE_KB:-5120}"
 
 # BEGIN_OMEGA_MANIFEST
 declare -rA _OMEGA_MANIFEST_SHA256=(
-    ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
-    ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
+    ["core/acme.sh"]="8407deadd5f3bf9711b0df34a5498e01ce8876da3f32299c56dea9710ce2d75c"
+    ["core/backup.sh"]="5ea9f6f988c1a44c9b5210b1b919526b113575700bd95bdbba68814a5f163c67"
     ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
-    ["core/constants.sh"]="750b6e8eb3311b4b89955858a21de0d8e3cce0942dfed02fb4200ace5491eaeb"
-    ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
+    ["core/constants.sh"]="0c8ed49e49ad3f585915fdf43658071aac30ca9c0e4fa8b8d8f7a280cface482"
+    ["core/domains.sh"]="4a1b2900573d8368420e5ccdd1528725245d90c341f735867bcfda1507e7063a"
     ["core/lock.sh"]="d0454335b4946012536ca3c7af262930f2e103373b7443e049aeae488d86e33e"
-    ["core/logging.sh"]="fc93aa43e3be3f382659b30b5f18e8c3c374da4c2a3eea674d61e296e3c8e3d6"
+    ["core/logging.sh"]="e02bc53d9c51d71ce723f6e06626c57f703a39d1c7215ae21e82f951395b8f2f"
     ["core/resources.sh"]="d7fc68f896667a1506ff2c65cbb2770bed2dc08138a384e9f1484f339b2024ed"
-    ["core/secrets.sh"]="534ffda539524cf91eea7a6b5ce8faba7aa6036ffd6472050425f62d1fff1f3a"
+    ["core/secrets.sh"]="505e748f946de209c99972d66e29b61dc499860d566d0e83cfc400931a586de7"
     ["core/state.sh"]="b4daee03e28828444c7a4975eab15e64c3c26a6bbf8a557532eccd1cabc6a9ad"
     ["core/transaction.sh"]="565725c8d61c2b6aacb7538803cf78c22d9503ec575cdacac8281ee87f8fce52"
     ["core/ui.sh"]="f0116bce00c3cbe3b9b517ff78020f102492d5db94bed45cb3c803d3084bca61"
@@ -38,13 +38,14 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
     ["modules/caddy.sh"]="a4ea0b7f3521c00d995b59febbf848d14a9284cd30624e88fa7e191df4bf596d"
     ["modules/decoys.sh"]="cb4f7d7db69215b12e2f215445a7345601f0b96752b53db3af5b4625101f6b98"
     ["modules/init_server.sh"]="9027128254663ac9a57199529e8991e25f61b3722349df067c88f405e53ccd45"
-    ["modules/maintenance.sh"]="f04872f1bcda883f2cbc15d9b6ceb67056105b285d5a40fb7034753583c2af56"
+    ["modules/maintenance.sh"]="c0fd71e98f53574d0d8db0570af5ebb07eacfe0bdf955367eea2ebf31d4dec4a"
     ["modules/mieru.sh"]="9d4e0060a72a1b5be3a0ebaa6ee5f9611aa56dd344dc1b1c0e6ee5db91591da2"
-    ["modules/migrate.sh"]="30727d53aaeaf36af15d939341b7e723d0e387c15089e39819c32bc14303f547"
-    ["modules/portal.sh"]="5a12c603e0be3c0073a29f792593a446fe135550ea0592119a49b26ef3415fa1"
-    ["modules/reinstall.sh"]="ec104e8186e33d99df8627b9c5d252bd8c4547e45b0b6ac07cb33832e64e1dc6"
+    ["modules/migrate.sh"]="e1cc0121b360cdd55cb4f784d8a8ddc90573b10b080ae71a40e2332dac3d2d04"
+    ["modules/portal.sh"]="cc0143204453405b6c3fa58a2d766cd88a47085f01072e07a9fc3b33772fce59"
+    ["modules/reinstall.sh"]="da6740557473a5a6eea996d86a27d2620d505793a9a5ae5f6de1ff378cb64ead"
     ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
     ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"
+    ["modules/trusttunnel.sh"]="4d0eb2c24478e06745981389e293a01b8e853164113f76446b433924cc425b47"
     ["modules/xray.sh"]="b5ee444972fcee19220afeb3bf33ea13daf8ae4aa6a04d712400a7c01252ad42"
 )
 # END_OMEGA_MANIFEST
@@ -62,6 +63,7 @@ declare -rA _OMEGA_MODULE_DEPS=(
     ["modules/telemt.sh"]="core/secrets.sh core/transaction.sh modules/caddy.sh modules/telemt_mtproto.sh"
     ["modules/telemt_mtproto.sh"]="core/backup.sh core/domains.sh core/secrets.sh core/transaction.sh modules/portal.sh"
     ["modules/mieru.sh"]="core/backup.sh core/secrets.sh core/transaction.sh modules/portal.sh"
+    ["modules/trusttunnel.sh"]="core/backup.sh core/domains.sh core/secrets.sh core/transaction.sh modules/portal.sh"
     ["modules/decoys.sh"]="core/domains.sh core/transaction.sh"
     ["modules/portal.sh"]="core/domains.sh core/secrets.sh core/transaction.sh"
     ["modules/maintenance.sh"]="core/backup.sh core/domains.sh core/secrets.sh"
@@ -521,8 +523,8 @@ _omega_print_install_summary() {
     p_pass="$(secrets_get '.portal.password')"
 
     local happ_sub_url happ_url karing_sub_url karing_url
-    local vless_uri vless_grpc_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url mieru_uri mieru_tcp_uri mieru_udp_uri telemt_mtproto_tg_url telemt_mtproto_tme_url
-    local xhttp_d hy2_d naive_d telemt_d xhttp_fp awg_port mieru_tr mieru_ports mieru_egress telemt_mtproto_port telemt_mtproto_sni
+    local vless_uri vless_grpc_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url mieru_uri mieru_tcp_uri mieru_udp_uri telemt_mtproto_tg_url telemt_mtproto_tme_url tt_deeplink
+    local xhttp_d hy2_d naive_d telemt_d xhttp_fp awg_port mieru_tr mieru_ports mieru_egress telemt_mtproto_port telemt_mtproto_sni tt_host tt_addr
 
     if [[ -r "$OMEGA_PORTAL_CONF" ]]; then
         happ_sub_url="$(jq -r '.clients.happ_sub_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
@@ -550,6 +552,9 @@ _omega_print_install_summary() {
         telemt_mtproto_tme_url="$(jq -r '.clients.telemt_mtproto_tme_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
         telemt_mtproto_port="$(jq -r '.clients.telemt_mtproto_port // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
         telemt_mtproto_sni="$(jq -r '.clients.telemt_mtproto_sni // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+        tt_deeplink="$(jq -r '.clients.trusttunnel_deeplink // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+        tt_host="$(jq -r '.clients.trusttunnel_hostname // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+        tt_addr="$(jq -r '.clients.trusttunnel_address // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
         xhttp_fp="$(jq -r '.clients.xhttp_fp // "firefox"' "$OMEGA_PORTAL_CONF" 2>/dev/null || echo "firefox")"
     fi
     awg_port="$(secrets_get '.amneziawg.port')"
@@ -600,6 +605,11 @@ _omega_print_install_summary() {
         printf '    Telegram URI: %s\n' "$telemt_mtproto_tg_url"
         printf '    Web ссылка:   %s\n' "${telemt_mtproto_tme_url:--}"
     fi
+    if protocols_is_enabled trusttunnel && [[ -n "$tt_deeplink" ]]; then
+        printf '  [TrustTunnel] (SNI: %s, %s, HTTP/3 + HTTP/2):\n' "${tt_host:--}" "${tt_addr:--}"
+        printf '    Deep Link:    %s\n' "$tt_deeplink"
+        printf '    Файл .toml:   https://%s/download/trusttunnel_client.toml (после входа в портал)\n' "$portal_d"
+    fi
     ui_line
 
     printf '%b4. Ссылки на подписки:%b\n' "$UI_BOLD" "$UI_RESET"
@@ -617,6 +627,7 @@ _omega_print_install_summary() {
     protocols_is_enabled telemt && svcs+=(telemt.service tproxy-server.service)
     protocols_is_enabled mieru && svcs+=(mita.service)
     protocols_is_enabled telemt_mtproto && svcs+=(telemt-mtproto.service)
+    protocols_is_enabled trusttunnel && svcs+=(trusttunnel.service)
     svcs+=(omega-portal.service nftables.service fail2ban.service)
 
     local svc st
@@ -691,6 +702,9 @@ main_loop() {
                     if protocols_is_enabled mieru; then
                         plan_steps+=("Установка Mieru (TCP/UDP, DIRECT или Xray SOCKS5)")
                     fi
+                    if protocols_is_enabled trusttunnel; then
+                        plan_steps+=("Установка TrustTunnel (HTTP/3 QUIC + HTTP/2 TLS, изолированный порт)")
+                    fi
                     plan_steps+=(
                         "Генерация единого оформления Zensical на активных доменах"
                         "Развёртывание портала авторизации (Fail2ban) и панели конфигов/подписок"
@@ -712,6 +726,9 @@ main_loop() {
                         if protocols_is_enabled mieru; then
                             req_mods+=("modules/mieru.sh")
                         fi
+                        if protocols_is_enabled trusttunnel; then
+                            req_mods+=("modules/trusttunnel.sh")
+                        fi
                         if ! omega_require_files "${req_mods[@]}"; then
                             protocols_reset_selection
                             ui_pause
@@ -727,6 +744,10 @@ main_loop() {
                                 missing_sub=1
                             fi
                             if protocols_is_enabled telemt && [[ -z "$(jq -r '.domains.roles.telemt // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)" ]]; then
+                                missing_sub=1
+                            fi
+                            if protocols_is_enabled trusttunnel && [[ "$existing_acme" == "dns01" ]] \
+                                && [[ -z "$(jq -r '.domains.roles.trusttunnel // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)" ]]; then
                                 missing_sub=1
                             fi
                         fi
@@ -761,6 +782,12 @@ main_loop() {
                         else
                             state_update_jq '.proxy.components.mieru = "disabled"'
                             log_info "main" "Mieru пропущен по выбору пользователя."
+                        fi
+                        if protocols_is_enabled trusttunnel; then
+                            trusttunnel_install_and_configure
+                        else
+                            state_update_jq '.proxy.components.trusttunnel = "disabled"'
+                            log_info "main" "TrustTunnel пропущен по выбору пользователя."
                         fi
                         decoys_install_and_configure
                         portal_install_and_configure

@@ -1,0 +1,2340 @@
+diff --git a/README.en.md b/README.en.md
+index 865606b..6589e44 100644
+--- a/README.en.md
++++ b/README.en.md
+@@ -36,7 +36,7 @@
+ Connect to your fresh server as `root` and run this command:
+ 
+ ```bash
+-mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc8/omega-proxy.sh -o omega-proxy.sh && chmod 0750 omega-proxy.sh && ./omega-proxy.sh
++mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc9/omega-proxy.sh -o omega-proxy.sh && chmod 0750 omega-proxy.sh && ./omega-proxy.sh
+ ```
+ 
+ ### Basic Setup Flow
+@@ -70,5 +70,6 @@ All technical details are organized in separate guides:
+ - [Operations, Backups & Migration](docs/OPERATIONS.md) — maintenance menu, key rotation, reinstall modes, IP/domain migration, and encrypted `age` backups.
+ - [Mieru Guide](docs/MIERU.md) — dedicated technical reference for Mieru (`mita`).
+ - [TeleMT MTProto Guide](docs/TELEMT_MTPROTO.md) — dedicated technical reference for standalone TeleMT MTProto.
++- [TrustTunnel Guide](docs/TRUSTTUNNEL.md) — dedicated technical reference for TrustTunnel (HTTP/3 + HTTP/2).
+ - [Troubleshooting](docs/TROUBLESHOOTING.md) — diagnostics, logs, firewall checks, and common issues.
+ - [Security Policy](SECURITY.md) — threat model, integrity verification, and vulnerability reporting.
+diff --git a/README.md b/README.md
+index 150c37c..f4fe3a3 100644
+--- a/README.md
++++ b/README.md
+@@ -36,7 +36,7 @@
+ Подключитесь к чистому серверу под `root` и выполните команду:
+ 
+ ```bash
+-mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc8/omega-proxy.sh -o omega-proxy.sh && chmod 0750 omega-proxy.sh && ./omega-proxy.sh
++mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc9/omega-proxy.sh -o omega-proxy.sh && chmod 0750 omega-proxy.sh && ./omega-proxy.sh
+ ```
+ 
+ ### Порядок установки
+@@ -70,5 +70,6 @@ mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.git
+ - [Эксплуатация, резервные копии и миграция](docs/OPERATIONS.md) — меню обслуживания, ротация ключей, режимы переустановки, смена IP/домена и шифрованные бэкапы `age`.
+ - [Руководство по Mieru](docs/MIERU.md) — отдельная техническая документация по Mieru (`mita`).
+ - [Руководство по TeleMT MTProto](docs/TELEMT_MTPROTO.md) — отдельная техническая документация по изолированному TeleMT MTProto.
++- [Руководство по TrustTunnel](docs/TRUSTTUNNEL.md) — отдельная техническая документация по TrustTunnel (HTTP/3 + HTTP/2).
+ - [Диагностика и устранение неполадок](docs/TROUBLESHOOTING.md) — проверка служб, журналов, файрвола и решение частых проблем.
+ - [Политика безопасности](SECURITY.md) — модель защиты, контроль целостности и порядок сообщения об уязвимостях.
+diff --git a/RELEASE.txt b/RELEASE.txt
+index 79350ea..0108f5b 100644
+--- a/RELEASE.txt
++++ b/RELEASE.txt
+@@ -1,5 +1,5 @@
+ project=Omega_Proxy
+-version=1.0.0-rc8
+-base_version=1.0.0-rc7
+-built_at_utc=2026-12-12T09:31:05Z
+-patches=056-nftables-tables-include
++version=1.0.0-rc9
++base_version=1.0.0-rc8
++built_at_utc=2026-12-12T19:01:04Z
++patches=057-trusttunnel-support
+diff --git a/core/acme.sh b/core/acme.sh
+index c4f75c9..ff94f34 100644
+--- a/core/acme.sh
++++ b/core/acme.sh
+@@ -119,7 +119,18 @@ acme_deploy_wildcard_certs() {
+     install -m 0640 -o root -g "$xray_grp" "$src_crt" "${OMEGA_XRAY_CERT_DIR}/fullchain.pem"
+     install -m 0640 -o root -g "$xray_grp" "$src_key" "${OMEGA_XRAY_CERT_DIR}/privkey.pem"
+ 
+-    log_success "acme" "Изолированные копии сертификатов развёрнуты для Caddy и Xray."
++    if getent group "${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}" >/dev/null 2>&1 \
++        || [[ -f "${OMEGA_TRUSTTUNNEL_UNIT:-/etc/systemd/system/trusttunnel.service}" ]]; then
++        local tt_grp="root"
++        getent group "${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}" >/dev/null 2>&1 && tt_grp="${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}"
++        mkdir -p "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
++        chown "root:${tt_grp}" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
++        chmod 0750 "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
++        install -m 0640 -o root -g "$tt_grp" "$src_crt" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}/fullchain.pem"
++        install -m 0640 -o root -g "$tt_grp" "$src_key" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}/privkey.pem"
++    fi
++
++    log_success "acme" "Изолированные копии сертификатов развёрнуты для активных сервисов (Caddy, Xray и др.)."
+ }
+ 
+ _acme_install_renew_timer() {
+@@ -169,8 +180,16 @@ install -m 0640 -o root -g "\$CADDY_GRP" "\$SRC_KEY" "${OMEGA_CADDY_CERT_DIR}/pr
+ install -m 0640 -o root -g "\$XRAY_GRP"  "\$SRC_CRT" "${OMEGA_XRAY_CERT_DIR}/fullchain.pem"
+ install -m 0640 -o root -g "\$XRAY_GRP"  "\$SRC_KEY" "${OMEGA_XRAY_CERT_DIR}/privkey.pem"
+ 
++if getent group "${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}" >/dev/null 2>&1 || [ -f "${OMEGA_TRUSTTUNNEL_UNIT:-/etc/systemd/system/trusttunnel.service}" ]; then
++    TT_GRP="root"; getent group "${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}" >/dev/null 2>&1 && TT_GRP="${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}"
++    install -d -m 0750 -o root -g "\$TT_GRP" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
++    install -m 0640 -o root -g "\$TT_GRP" "\$SRC_CRT" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}/fullchain.pem"
++    install -m 0640 -o root -g "\$TT_GRP" "\$SRC_KEY" "${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}/privkey.pem"
++fi
++
+ systemctl is-active --quiet caddy.service && systemctl reload caddy.service || true
+ systemctl is-active --quiet xray.service  && systemctl restart xray.service || true
++systemctl is-active --quiet trusttunnel.service && systemctl reload trusttunnel.service || true
+ EOF
+     chmod 0750 "$OMEGA_ACME_RENEW_SCRIPT"
+     chown root:root "$OMEGA_ACME_RENEW_SCRIPT"
+diff --git a/core/backup.sh b/core/backup.sh
+index eba150f..80f4500 100644
+--- a/core/backup.sh
++++ b/core/backup.sh
+@@ -48,6 +48,9 @@ _backup_collect_paths() {
+         "etc/telemt-mtproto"
+         "etc/systemd/system/telemt-mtproto.service"
+         "var/lib/telemt-mtproto/tlsfront"
++        "etc/trusttunnel"
++        "etc/systemd/system/trusttunnel.service"
++        "var/lib/trusttunnel"
+     )
+     local rel
+     for rel in "${candidates[@]}"; do
+diff --git a/core/constants.sh b/core/constants.sh
+index b0fd8fd..24be833 100644
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,7 +3,7 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="1.0.0-rc8"
++readonly OMEGA_VERSION="1.0.0-rc9"
+ readonly OMEGA_SCHEMA_VERSION=1
+ 
+ readonly OMEGA_ETC_DIR="/etc/omega-proxy"
+@@ -62,6 +62,19 @@ readonly OMEGA_TELEMT_MTPROTO_NFT_FILE="/etc/nftables.d/tables/50-telemt-mtproto
+ readonly OMEGA_TELEMT_MTPROTO_UNIT="/etc/systemd/system/telemt-mtproto.service"
+ readonly OMEGA_TELEMT_MTPROTO_USER="telemt-mtproto"
+ readonly OMEGA_TELEMT_MTPROTO_DEFAULT_PORT="8443"
++readonly OMEGA_TRUSTTUNNEL_OPT_DIR="/opt/trusttunnel"
++readonly OMEGA_TRUSTTUNNEL_BIN="/opt/trusttunnel/bin/trusttunnel_endpoint"
++readonly OMEGA_TRUSTTUNNEL_ETC_DIR="/etc/trusttunnel"
++readonly OMEGA_TRUSTTUNNEL_CONF="/etc/trusttunnel/vpn.toml"
++readonly OMEGA_TRUSTTUNNEL_HOSTS="/etc/trusttunnel/hosts.toml"
++readonly OMEGA_TRUSTTUNNEL_CREDS="/etc/trusttunnel/credentials.toml"
++readonly OMEGA_TRUSTTUNNEL_RULES="/etc/trusttunnel/rules.toml"
++readonly OMEGA_TRUSTTUNNEL_VAR_DIR="/var/lib/trusttunnel"
++readonly OMEGA_TRUSTTUNNEL_CERT_DIR="/var/lib/trusttunnel/cert"
++readonly OMEGA_TRUSTTUNNEL_NFT_FILE="/etc/nftables.d/tables/60-trusttunnel.nft"
++readonly OMEGA_TRUSTTUNNEL_UNIT="/etc/systemd/system/trusttunnel.service"
++readonly OMEGA_TRUSTTUNNEL_USER="trusttunnel"
++readonly OMEGA_TRUSTTUNNEL_DEFAULT_PORT="10443"
+ readonly OMEGA_PORTAL_USER="omega-portal"
+ readonly OMEGA_PORTAL_ETC_DIR="/etc/omega-portal"
+ readonly OMEGA_PORTAL_CONF="/etc/omega-portal/portal.json"
+diff --git a/core/domains.sh b/core/domains.sh
+index 3b9d62e..265a759 100644
+--- a/core/domains.sh
++++ b/core/domains.sh
+@@ -7,7 +7,7 @@ readonly _OMEGA_NEUTRAL_PREFIXES=(
+     catalog board registry storage telemetry
+ )
+ 
+-readonly _OMEGA_FORBIDDEN_SUBDOMAIN_RE='(vpn|proxy|xray|vless|hysteria|hy2|naive|telemt|mtproto|amnezia|awg|wireguard|shadowsocks|trojan|cloak|bypass)'
++readonly _OMEGA_FORBIDDEN_SUBDOMAIN_RE='(vpn|proxy|xray|vless|hysteria|hy2|naive|telemt|mtproto|amnezia|awg|wireguard|shadowsocks|trojan|cloak|bypass|trusttunnel)'
+ 
+ # Сессионный выбор опциональных протоколов до записи config.json
+ OMEGA_SEL_PROTO_SET=0
+@@ -24,6 +24,7 @@ protocols_reset_selection() {
+     OMEGA_SEL_TELEMT=1
+     OMEGA_SEL_MIERU=0
+     OMEGA_SEL_TELEMT_MTPROTO=0
++    OMEGA_SEL_TRUSTTUNNEL=0
+ }
+ 
+ # Проверка, включён ли протокол (Xray включён всегда; для старых config.json без .protocols — всё включено)
+@@ -66,6 +67,16 @@ protocols_is_enabled() {
+             fi
+             return 1
+             ;;
++        trusttunnel)
++            if [[ "${OMEGA_SEL_PROTO_SET:-0}" -eq 1 ]]; then
++                [[ "${OMEGA_SEL_TRUSTTUNNEL:-0}" -eq 1 ]] && return 0 || return 1
++            fi
++            if [[ -f "$OMEGA_CONFIG_FILE" ]] && jq -e '.protocols != null' "$OMEGA_CONFIG_FILE" >/dev/null 2>&1; then
++                jq -e '.protocols.trusttunnel == true' "$OMEGA_CONFIG_FILE" >/dev/null 2>&1
++                return
++            fi
++            return 1
++            ;;
+         *) return 1 ;;
+     esac
+ 
+@@ -80,15 +91,16 @@ protocols_is_enabled() {
+ protocols_select_interactive() {
+     ui_header "Выбор устанавливаемых протоколов"
+     printf '  Обязательный стек (устанавливается всегда): %bCaddy + Xray (VLESS XHTTP + Hysteria 2) + сайты + портал%b\n' "$UI_CYAN" "$UI_RESET"
+-    printf '  Опциональные протоколы: NaiveProxy, AmneziaWG 3.1, TeleMT Web Proxy, Mieru (TCP/UDP)\n\n'
++    printf '  Опциональные протоколы: NaiveProxy, AmneziaWG 3.1, TeleMT Web Proxy, Mieru (TCP/UDP), TrustTunnel (HTTP/3 + HTTP/2)\n\n'
+ 
+     OMEGA_SEL_NAIVE=1
+     OMEGA_SEL_AWG=1
+     OMEGA_SEL_TELEMT=1
+     OMEGA_SEL_MIERU=1
+     OMEGA_SEL_TELEMT_MTPROTO=0
++    OMEGA_SEL_TRUSTTUNNEL=1
+ 
+-    if ! ui_confirm "Установить все протоколы (VLESS XHTTP + Hysteria 2, NaiveProxy, AmneziaWG 3.1, TeleMT Web, Mieru)?" "Y"; then
++    if ! ui_confirm "Установить все протоколы (VLESS XHTTP + Hysteria 2, NaiveProxy, AmneziaWG 3.1, TeleMT Web, Mieru, TrustTunnel)?" "Y"; then
+         if ui_confirm "Установить протокол NaiveProxy (HTTP/2 forwardproxy)?" "Y"; then
+             OMEGA_SEL_NAIVE=1
+         else
+@@ -109,6 +121,11 @@ protocols_select_interactive() {
+         else
+             OMEGA_SEL_MIERU=0
+         fi
++        if ui_confirm "Установить протокол TrustTunnel (HTTP/3 + HTTP/2 HTTPS-туннель)?" "Y"; then
++            OMEGA_SEL_TRUSTTUNNEL=1
++        else
++            OMEGA_SEL_TRUSTTUNNEL=0
++        fi
+     fi
+ 
+     # Запрос установки обычного TeleMT MTProto выполняется строго в процессе установки TeleMT Web Proxy.
+@@ -126,6 +143,7 @@ protocols_select_interactive() {
+     local sub_cnt=3
+     [[ "$OMEGA_SEL_NAIVE" -eq 1 ]] && sub_cnt=$((sub_cnt + 1))
+     [[ "$OMEGA_SEL_TELEMT" -eq 1 ]] && sub_cnt=$((sub_cnt + 1))
++    [[ "$OMEGA_SEL_TRUSTTUNNEL" -eq 1 ]] && sub_cnt=$((sub_cnt + 1))
+ 
+     printf '\n  Итоговая конфигурация протоколов:\n'
+     printf '    Xray (VLESS XHTTP + Hysteria 2) : %bвключён (обязательный)%b\n' "$UI_GREEN" "$UI_RESET"
+@@ -141,6 +159,9 @@ protocols_select_interactive() {
+     printf '    Mieru (TCP/UDP)                 : %b%s%b\n' \
+         "$( [[ "$OMEGA_SEL_MIERU" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
+         "$( [[ "$OMEGA_SEL_MIERU" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
++    printf '    TrustTunnel (HTTP/3 + HTTP/2)   : %b%s%b\n' \
++        "$( [[ "$OMEGA_SEL_TRUSTTUNNEL" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
++        "$( [[ "$OMEGA_SEL_TRUSTTUNNEL" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
+     printf '    Требуется поддоменов            : %b%d%b (+ 1 основной домен = %d доменов)\n' \
+         "$UI_CYAN" "$sub_cnt" "$UI_RESET" "$((sub_cnt + 1))"
+ }
+@@ -148,12 +169,13 @@ protocols_select_interactive() {
+ # Сохранение флагов .protocols в существующий config.json (когда домены переиспользуются)
+ protocols_save_to_config() {
+     [[ -f "$OMEGA_CONFIG_FILE" ]] || return 0
+-    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" p_mtproto="false" now tmp admin_group
++    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" p_mtproto="false" p_tt="false" now tmp admin_group
+     protocols_is_enabled naive && p_naive="true"
+     protocols_is_enabled amneziawg && p_awg="true"
+     protocols_is_enabled telemt && p_telemt="true"
+     protocols_is_enabled mieru && p_mieru="true"
+     protocols_is_enabled telemt_mtproto && p_mtproto="true"
++    protocols_is_enabled trusttunnel && p_tt="true"
+ 
+     admin_group="$(state_get '.init.admin_user' 'root')"
+     now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+@@ -167,10 +189,12 @@ protocols_save_to_config() {
+         --argjson pt "$p_telemt" \
+         --argjson pm "$p_mieru" \
+         --argjson pmt "$p_mtproto" \
++        --argjson ptt "$p_tt" \
+         '.updated_at = $now
+-        | .protocols = {xray: true, naive: $pn, amneziawg: $pa, telemt: $pt, mieru: $pm, telemt_mtproto: $pmt}
++        | .protocols = {xray: true, naive: $pn, amneziawg: $pa, telemt: $pt, mieru: $pm, telemt_mtproto: $pmt, trusttunnel: $ptt}
+         | (if $pn then . else del(.domains.roles.naive) end)
+-        | (if $pt then . else del(.domains.roles.telemt) end)' \
++        | (if $pt then . else del(.domains.roles.telemt) end)
++        | (if $ptt then . else del(.domains.roles.trusttunnel) end)' \
+         "$OMEGA_CONFIG_FILE" > "$tmp"
+ 
+     jq empty "$tmp"
+@@ -207,6 +231,7 @@ _domains_generate_neutral_set() {
+     local roles=(xhttp)
+     protocols_is_enabled naive && roles+=(naive)
+     protocols_is_enabled telemt && roles+=(telemt)
++    protocols_is_enabled trusttunnel && roles+=(trusttunnel)
+     roles+=(hysteria portal)
+ 
+     _out_map=()
+@@ -306,13 +331,15 @@ domains_save_config() {
+     local hy2_d="$5"
+     local portal_d="$6"
+     local mode_label="$7"
++    local tt_d="${8:-}"
+ 
+-    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" p_mtproto="false"
++    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" p_mtproto="false" p_tt="false"
+     protocols_is_enabled naive && p_naive="true"
+     protocols_is_enabled amneziawg && p_awg="true"
+     protocols_is_enabled telemt && p_telemt="true"
+     protocols_is_enabled mieru && p_mieru="true"
+     protocols_is_enabled telemt_mtproto && p_mtproto="true"
++    protocols_is_enabled trusttunnel && p_tt="true"
+ 
+     local admin_group tmp now
+     admin_group="$(state_get '.init.admin_user' 'root')"
+@@ -323,7 +350,8 @@ domains_save_config() {
+ 
+     local jq_roles='({xhttp: $xhttp, hysteria: $hy2, portal: $portal}
+         + (if $naive != "" then {naive: $naive} else {} end)
+-        + (if $telemt != "" then {telemt: $telemt} else {} end))'
++        + (if $telemt != "" then {telemt: $telemt} else {} end)
++        + (if $tt != "" then {trusttunnel: $tt} else {} end))'
+ 
+     if [[ -f "$OMEGA_CONFIG_FILE" ]] && jq empty "$OMEGA_CONFIG_FILE" >/dev/null 2>&1; then
+         jq \
+@@ -336,14 +364,16 @@ domains_save_config() {
+             --arg telemt "$telemt_d" \
+             --arg hy2 "$hy2_d" \
+             --arg portal "$portal_d" \
++            --arg tt "$tt_d" \
+             --argjson pn "$p_naive" \
+             --argjson pa "$p_awg" \
+             --argjson pt "$p_telemt" \
+             --argjson pm "$p_mieru" \
+             --argjson pmt "$p_mtproto" \
++            --argjson ptt "$p_tt" \
+             ".updated_at = \$now
+             | .server_ipv4 = \$ip
+-            | .protocols = {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm, telemt_mtproto: \$pmt}
++            | .protocols = {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm, telemt_mtproto: \$pmt, trusttunnel: \$ptt}
+             | .domains = {
+                 base: \$base,
+                 generation_mode: \$mode,
+@@ -360,15 +390,17 @@ domains_save_config() {
+             --arg telemt "$telemt_d" \
+             --arg hy2 "$hy2_d" \
+             --arg portal "$portal_d" \
++            --arg tt "$tt_d" \
+             --argjson pn "$p_naive" \
+             --argjson pa "$p_awg" \
+             --argjson pt "$p_telemt" \
+             --argjson pm "$p_mieru" \
+             --argjson pmt "$p_mtproto" \
++            --argjson ptt "$p_tt" \
+             "{
+                 updated_at: \$now,
+                 server_ipv4: \$ip,
+-                protocols: {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm, telemt_mtproto: \$pmt},
++                protocols: {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm, telemt_mtproto: \$pmt, trusttunnel: \$ptt},
+                 domains: {
+                     base: \$base,
+                     generation_mode: \$mode,
+@@ -397,6 +429,10 @@ domains_configure_interactive() {
+         role_keys+=(telemt)
+         role_titles+=("TeleMT Web Proxy")
+     fi
++    if protocols_is_enabled trusttunnel; then
++        role_keys+=(trusttunnel)
++        role_titles+=("TrustTunnel (HTTP/3 + HTTP/2)")
++    fi
+     role_keys+=(hysteria portal)
+     role_titles+=("Xray Hysteria 2" "Портал конфигураций")
+ 
+@@ -532,5 +568,6 @@ domains_configure_interactive() {
+         "${role_map[telemt]:-}" \
+         "${role_map[hysteria]}" \
+         "${role_map[portal]}" \
+-        "$gen_mode"
++        "$gen_mode" \
++        "${role_map[trusttunnel]:-}"
+ }
+diff --git a/core/logging.sh b/core/logging.sh
+index 19781a5..66d2e7b 100644
+--- a/core/logging.sh
++++ b/core/logging.sh
+@@ -25,7 +25,8 @@ log_redact() {
+         -e 's/(password|passwd|secret|token|credential|key)[[:space:]]*[:=][[:space:]]*[^[:space:],;"]+/\1=[REDACTED]/Ig' \
+         -e 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[UUID-REDACTED]/g' \
+         -e 's/-----BEGIN [A-Z ]*PRIVATE KEY-----[^-]*-----END [A-Z ]*PRIVATE KEY-----/[PRIVATE-KEY-REDACTED]/g' \
+-        -e 's/\b[0-9a-fA-F]{32,}\b/[HEX-REDACTED]/g'
++        -e 's/\b[0-9a-fA-F]{32,}\b/[HEX-REDACTED]/g' \
++        -e 's|tt://\?[A-Za-z0-9_=-]+|tt://?[TT-URI-REDACTED]|g'
+ }
+ 
+ _log_write() {
+diff --git a/core/secrets.sh b/core/secrets.sh
+index a811471..8963870 100644
+--- a/core/secrets.sh
++++ b/core/secrets.sh
+@@ -366,3 +366,31 @@ secrets_ensure_telemt_mtproto() {
+         })
+     ' --arg s "$mt_sec"
+ }
++
++# Гарантирует наличие учётных данных TrustTunnel (при --rotate сохраняет порт и tls_profile)
++# shellcheck disable=SC2120
++secrets_ensure_trusttunnel() {
++    local rotate="${1:-}"
++    secrets_init_vault
++    if [[ "$rotate" != "--rotate" \
++        && -n "$(secrets_get '.trusttunnel.user')" \
++        && -n "$(secrets_get '.trusttunnel.password')" ]]; then
++        return 0
++    fi
++    local tt_user tt_pass cur_crak new_crak=""
++    tt_user="tt$(secrets_gen_alnum 10 | tr '[:upper:]' '[:lower:]')"
++    tt_pass="$(secrets_gen_alnum 24)"
++    cur_crak="$(secrets_get '.trusttunnel.client_random_auth_key')"
++    if [[ -n "$cur_crak" ]]; then
++        new_crak="$(secrets_gen_hex 16 | tr '[:upper:]' '[:lower:]')"
++    fi
++    secrets_update_jq '
++        .trusttunnel = ((.trusttunnel // {}) + {
++            user: $u,
++            password: $p,
++            port: ((.trusttunnel.port // 10443)),
++            tls_profile: ((.trusttunnel.tls_profile // "")),
++            client_random_auth_key: $crak
++        })
++    ' --arg u "$tt_user" --arg p "$tt_pass" --arg crak "$new_crak"
++}
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index b1d2ac7..aafc531 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -17,6 +17,7 @@ Internet (IPv4)
+  ├── UDP <awg>    ──► AmneziaWG 3.1 (awg0, DKMS, MTU 1280, nftables NAT/MSS)   [опционально]
+  ├── TCP/UDP <m>  ──► Mieru (mita.service, DIRECT или Xray SOCKS5)              [опционально]
+  ├── TCP <mt>     ──► TeleMT MTProto (Fake-TLS ee, Self-SNI-Steal)              [опционально]
++ ├── TCP/UDP <tt> ──► TrustTunnel (HTTP/3 QUIC + HTTP/2 TLS, direct IPv4)       [опционально]
+  └── TCP <ssh>    ──► OpenSSH (динамический rate-limit + Fail2ban)
+ ```
+ 
+@@ -33,6 +34,7 @@ Internet (IPv4)
+ | `/etc/nftables.d/tables/30-amneziawg.nft` | Правила входа, форвардинга, NAT и MSS clamping для `awg0` |
+ | `/etc/nftables.d/tables/40-mieru.nft` | Изолированные диапазоны/порты TCP и UDP для `mita` |
+ | `/etc/nftables.d/tables/50-telemt-mtproto.nft` | Изолированный TCP-порт для `telemt-mtproto` |
++| `/etc/nftables.d/tables/60-trusttunnel.nft` | Изолированный порт TCP+UDP для `trusttunnel` |
+ 
+ ## 3. Структура каталогов на VPS
+ 
+@@ -53,4 +55,4 @@ Internet (IPv4)
+ - `xray.service` — VLESS XHTTP, VLESS gRPC, Hysteria 2, локальный SOCKS5-выход, маршрутизация и таймер автообновления geo-баз.
+ - `omega-portal.service` — локальный веб-портал авторизации, выдачи подписок HAPP/Karing и клиентских конфигов.
+ - `nftables.service` и `fail2ban.service` — сетевой периметр и защита от брутфорса SSH/портала.
+-- Опциональные: `awg-quick@awg0.service`, `telemt.service`, `tproxy-server.service`, `mita.service`, `telemt-mtproto.service`.
++- Опциональные: `awg-quick@awg0.service`, `telemt.service`, `tproxy-server.service`, `mita.service`, `telemt-mtproto.service`, `trusttunnel.service`.
+diff --git a/docs/LOADER.md b/docs/LOADER.md
+index 9f59f39..1e8dd13 100644
+--- a/docs/LOADER.md
++++ b/docs/LOADER.md
+@@ -1,14 +1,14 @@
+-# Динамический загрузчик модулей Omega_Proxy (v1.0.0-rc8)
++# Динамический загрузчик модулей Omega_Proxy (v1.0.0-rc9)
+ 
+ ## 1. Принцип работы
+ 
+-Начиная с версии **1.0.0-rc8**, для развёртывания на чистом VPS достаточно скачать один файл `omega-proxy.sh`. Каталоги `core/` и `modules/` загружаются автоматически по требованию выполняемой операции с GitHub Raw (`EvgenyElizarenko/omega-proxy`), строго привязанные к тегу релиза `v1.0.0-rc8`.
++Начиная с версии **1.0.0-rc9**, для развёртывания на чистом VPS достаточно скачать один файл `omega-proxy.sh`. Каталоги `core/` и `modules/` загружаются автоматически по требованию выполняемой операции с GitHub Raw (`EvgenyElizarenko/omega-proxy`), строго привязанные к тегу релиза `v1.0.0-rc9`.
+ 
+ ### Запуск на чистом сервере
+ 
+ ```bash
+ mkdir -p /root/omega-proxy && cd /root/omega-proxy
+-curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc8/omega-proxy.sh -o omega-proxy.sh
++curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc9/omega-proxy.sh -o omega-proxy.sh
+ chmod 0750 omega-proxy.sh
+ sudo ./omega-proxy.sh
+ ```
+@@ -26,7 +26,7 @@ sudo ./omega-proxy.sh
+ 
+ ## 3. Контроль версий, целостности и отказоустойчивость
+ 
+-- **Фиксация версии:** в `omega-proxy.sh` закреплены тег `OMEGA_REMOTE_REF="v1.0.0-rc8"` и встроенная таблица `_OMEGA_MANIFEST_SHA256` со всеми 24 хэшами `core/*.sh` и `modules/*.sh`.
++- **Фиксация версии:** в `omega-proxy.sh` закреплены тег `OMEGA_REMOTE_REF="v1.0.0-rc9"` и встроенная таблица `_OMEGA_MANIFEST_SHA256` со всеми 24 хэшами `core/*.sh` и `modules/*.sh`.
+ - **6 барьеров перед подключением файла:** проверка свободного места (минимум 5 МБ), строгий HTTPS (`TLS 1.2+` с `--proto-redir '=https'`), проверка `HTTP 200`, защита от пустых/HTML/CRLF файлов, `bash -n`, точное совпадение SHA-256.
+ - **Атомарность пакета:** при сбое загрузки любого файла временный staging-каталог удаляется, рабочие файлы на сервере не изменяются.
+ - **Работа из кэша:** ранее загруженные и валидные файлы не скачиваются повторно; при наличии устаревшей локальной версии (например, от `rc5`/`rc6`) модуль автоматически обновляется до версии манифеста `rc7`.
+diff --git a/docs/PROTOCOLS.md b/docs/PROTOCOLS.md
+index 871cef1..5375007 100644
+--- a/docs/PROTOCOLS.md
++++ b/docs/PROTOCOLS.md
+@@ -14,6 +14,7 @@
+ | **TeleMT Web Proxy** | Прокси для Telegram | TCP 443 (Caddy → `tproxy-server` → `telemt`) | Опциональный | Ссылка `tg://webproxy`, выход через внутренний SOCKS5 Xray |
+ | **TeleMT MTProto** | MTProto для Telegram | Выделенный TCP-порт | Опциональный | Fake-TLS (`ee`-секрет), Self-SNI-Steal, независим от Web Proxy |
+ | **Mieru (`mita`)** | Мультитранспортный прокси | Выделенные диапазоны TCP/UDP | Опциональный | Режим выхода `direct` или `xray_socks5`, экспорт `mierus://` |
++| **TrustTunnel** | HTTPS-туннель (Rust) | Выделенный порт TCP+UDP (`10443`) | Опциональный | HTTP/3 (QUIC) + HTTP/2 (TLS), экспорт `tt://` (вкл. подписку Karing) и `.toml` |
+ 
+ ## 2. Совместимые клиенты и форматы выдачи на портале
+ 
+@@ -28,4 +29,5 @@
+ 
+ - [Техническое руководство по Mieru](MIERU.md)
+ - [Техническое руководство по TeleMT MTProto](TELEMT_MTPROTO.md)
++- [Техническое руководство по TrustTunnel](TRUSTTUNNEL.md)
+ - [Динамический загрузчик модулей](LOADER.md)
+diff --git a/modules/maintenance.sh b/modules/maintenance.sh
+index a37bd10..599e536 100644
+--- a/modules/maintenance.sh
++++ b/modules/maintenance.sh
+@@ -66,6 +66,7 @@ _maint_status_and_audit() {
+     protocols_is_enabled telemt && svcs+=(telemt.service tproxy-server.service)
+     protocols_is_enabled mieru && svcs+=(mita.service)
+     protocols_is_enabled telemt_mtproto && svcs+=(telemt-mtproto.service)
++    protocols_is_enabled trusttunnel && svcs+=(trusttunnel.service)
+     svcs+=(omega-portal.service nftables.service fail2ban.service)
+     local svc st
+     for svc in "${svcs[@]}"; do
+@@ -321,9 +322,10 @@ _maint_rotate_menu() {
+         printf '  7. Mieru (логин и пароль Mieru)\n'
+         printf '  8. Полная ротация ВСЕХ протоколов и токена портала\n'
+         printf '  9. TeleMT MTProto (секрет ee, порт сохраняется)\n'
++        printf '  10. TrustTunnel (логин, пароль, TLS auth key)\n'
+         printf '  0. Назад\n'
+         ui_line
+-        printf '%bВыберите раздел [0-9]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите раздел [0-10]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r r_choice || return 0
+ 
+         case "$r_choice" in
+@@ -419,11 +421,13 @@ _maint_rotate_menu() {
+                     protocols_is_enabled telemt && { secrets_ensure_telemt --rotate || return 1; }
+                     protocols_is_enabled mieru && { secrets_ensure_mieru --rotate || return 1; }
+                     protocols_is_enabled telemt_mtproto && { secrets_ensure_telemt_mtproto --rotate || return 1; }
++                    protocols_is_enabled trusttunnel && { secrets_ensure_trusttunnel --rotate || return 1; }
+                     secrets_ensure_portal "$cur_u" "$cur_p" --rotate || return 1
+                     if _maint_apply_rotated_stack 1 1 1 1 \
+                         && { ! protocols_is_enabled mieru || mieru_install_and_configure; } \
+                         && { ! protocols_is_enabled telemt_mtproto || telemt_mtproto_install_and_configure; } \
+-                        && { { ! protocols_is_enabled mieru && ! protocols_is_enabled telemt_mtproto; } || portal_install_and_configure; }; then
++                        && { ! protocols_is_enabled trusttunnel || trusttunnel_install_and_configure --keep-port; } \
++                        && { { ! protocols_is_enabled mieru && ! protocols_is_enabled telemt_mtproto && ! protocols_is_enabled trusttunnel; } || portal_install_and_configure; }; then
+                         log_success "maintenance" "Полная ротация установленных протоколов и токена портала завершена (логин/пароль портала сохранены)."
+                     fi
+                 fi
+@@ -437,11 +441,19 @@ _maint_rotate_menu() {
+                 fi
+                 ui_pause
+                 ;;
++            10)
++                if ! protocols_is_enabled trusttunnel && [[ ! -f "$OMEGA_TRUSTTUNNEL_CONF" ]]; then
++                    log_warning "maintenance" "TrustTunnel не установлен на этом сервере."
++                elif ui_confirm "Ротировать учётные данные TrustTunnel (порт и домен сохранятся)?" "N"; then
++                    trusttunnel_rotate_credentials
++                fi
++                ui_pause
++                ;;
+             0)
+                 return 0
+                 ;;
+             *)
+-                log_warning "maintenance" "Введите число от 0 до 9."
++                log_warning "maintenance" "Введите число от 0 до 10."
+                 ;;
+         esac
+     done
+@@ -541,9 +553,10 @@ _maint_update_menu() {
+         printf '  5. Обновить бинарник Mieru (mita, SHA-256)\n'
+         printf '  6. Обновить ВСЁ последовательно\n'
+         printf '  7. Обновить бинарник TeleMT MTProto (SHA-256, независимо от Web Proxy)\n'
++        printf '  8. Обновить бинарник TrustTunnel (SHA-256)\n'
+         printf '  0. Назад\n'
+         ui_line
+-        printf '%bВыберите пункт [0-7]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите пункт [0-8]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r u_choice || return 0
+ 
+         case "$u_choice" in
+@@ -572,12 +585,14 @@ _maint_update_menu() {
+                     if protocols_is_enabled telemt; then upd_mods+=("modules/telemt.sh"); fi
+                     if protocols_is_enabled mieru; then upd_mods+=("modules/mieru.sh"); fi
+                     if protocols_is_enabled telemt_mtproto; then upd_mods+=("modules/telemt_mtproto.sh"); fi
++                    if protocols_is_enabled trusttunnel; then upd_mods+=("modules/trusttunnel.sh"); fi
+                     if _maint_require_modules "${upd_mods[@]}"; then
+                         _maint_update_geodata \
+                             && _maint_update_xray \
+                             && { ! protocols_is_enabled telemt || _maint_update_telemt; } \
+                             && { ! protocols_is_enabled mieru || mieru_update_binary; } \
+                             && { ! protocols_is_enabled telemt_mtproto || telemt_mtproto_update_binary; } \
++                            && { ! protocols_is_enabled trusttunnel || trusttunnel_update; } \
+                             && _maint_update_caddy
+                     fi
+                 fi
+@@ -591,8 +606,16 @@ _maint_update_menu() {
+                 fi
+                 ui_pause
+                 ;;
++            8)
++                if ! protocols_is_enabled trusttunnel && [[ ! -x "$OMEGA_TRUSTTUNNEL_BIN" ]]; then
++                    log_warning "maintenance" "TrustTunnel не установлен на этом сервере."
++                else
++                    ui_confirm "Обновить бинарник TrustTunnel (с сохранением конфигов)?" "Y" && _maint_require_modules "modules/trusttunnel.sh" "modules/portal.sh" && trusttunnel_update
++                fi
++                ui_pause
++                ;;
+             0) return 0 ;;
+-            *) log_warning "maintenance" "Введите число от 0 до 7." ;;
++            *) log_warning "maintenance" "Введите число от 0 до 8." ;;
+         esac
+     done
+ }
+@@ -727,6 +750,16 @@ _maint_show_access_summary() {
+     else
+         printf '  TeleMT MTProto:     [отключён]\n'
+     fi
++    if protocols_is_enabled trusttunnel; then
++        local tt_p tt_h
++        tt_p="$(secrets_get '.trusttunnel.port')"
++        tt_h="$(secrets_get '.trusttunnel.hostname')"
++        [[ "$tt_p" == "null" || -z "$tt_p" ]] && tt_p="-"
++        [[ "$tt_h" == "null" || -z "$tt_h" ]] && tt_h="-"
++        printf '  TrustTunnel:        порт %s/TCP+UDP (HTTP/3+HTTP/2, SNI: %s)\n' "$tt_p" "$tt_h"
++    else
++        printf '  TrustTunnel:        [отключён]\n'
++    fi
+     ui_line
+     if [[ -n "$sub_tok" && "$portal_d" != "-" ]]; then
+         printf '  HAPP JSON URL:      https://%s/sub/happ/%s\n' "$portal_d" "$sub_tok"
+@@ -754,9 +787,10 @@ maintenance_menu_run() {
+         printf '  7. Сводка доступов, доменов и URL подписок\n'
+         printf '  8. Управление Mieru (установка, служба, обновление, удаление)\n'
+         printf '  9. Управление TeleMT MTProto (установка, служба, обновление, удаление)\n'
++        printf '  10. Управление TrustTunnel (установка, служба, обновление, удаление)\n'
+         printf '  0. Вернуться в главное меню\n'
+         ui_line
+-        printf '%bВыберите раздел [0-9]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите раздел [0-10]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r m_choice || return 0
+ 
+         case "$m_choice" in
+@@ -773,6 +807,9 @@ maintenance_menu_run() {
+                 if protocols_is_enabled telemt_mtproto || [[ -f "${OMEGA_TELEMT_MTPROTO_CONF:-/etc/telemt-mtproto/config.toml}" ]]; then
+                     rot_mods+=("modules/telemt_mtproto.sh")
+                 fi
++                if protocols_is_enabled trusttunnel || [[ -f "${OMEGA_TRUSTTUNNEL_CONF:-/etc/trusttunnel/vpn.toml}" ]]; then
++                    rot_mods+=("modules/trusttunnel.sh")
++                fi
+                 if _maint_require_modules "${rot_mods[@]}"; then
+                     _maint_rotate_menu
+                 else
+@@ -796,8 +833,15 @@ maintenance_menu_run() {
+                     ui_pause
+                 fi
+                 ;;
++            10)
++                if _maint_require_modules "modules/trusttunnel.sh" "modules/portal.sh"; then
++                    trusttunnel_menu_run
++                else
++                    ui_pause
++                fi
++                ;;
+             0) return 0 ;;
+-            *) log_warning "maintenance" "Некорректный выбор. Введите число от 0 до 9." ;;
++            *) log_warning "maintenance" "Некорректный выбор. Введите число от 0 до 10." ;;
+         esac
+     done
+ }
+diff --git a/modules/migrate.sh b/modules/migrate.sh
+index 232d1d7..a4e822f 100644
+--- a/modules/migrate.sh
++++ b/modules/migrate.sh
+@@ -48,6 +48,9 @@ _migrate_restart_all_services() {
+     if protocols_is_enabled telemt_mtproto && systemctl is-enabled --quiet telemt-mtproto.service 2>/dev/null; then
+         systemctl restart telemt-mtproto.service 2>/dev/null || log_warning "migrate" "Не удалось перезапустить telemt-mtproto.service."
+     fi
++    if protocols_is_enabled trusttunnel && systemctl is-enabled --quiet trusttunnel.service 2>/dev/null; then
++        systemctl restart trusttunnel.service 2>/dev/null || log_warning "migrate" "Не удалось перезапустить trusttunnel.service."
++    fi
+ }
+ 
+ _migrate_offer_rollback() {
+@@ -293,6 +296,12 @@ _migrate_mode_domain() {
+             return 1
+         fi
+     fi
++    if protocols_is_enabled trusttunnel; then
++        if ! trusttunnel_install_and_configure --keep-port; then
++            _migrate_offer_rollback "$bak_id" "TrustTunnel (TLS/SNI)"
++            return 1
++        fi
++    fi
+     if ! decoys_install_and_configure 1; then
+         _migrate_offer_rollback "$bak_id" "Публикация сайтов на новых доменах"
+         return 1
+@@ -392,6 +401,12 @@ _migrate_mode_ip_and_domain() {
+             return 1
+         fi
+     fi
++    if protocols_is_enabled trusttunnel; then
++        if ! trusttunnel_install_and_configure --keep-port; then
++            _migrate_offer_rollback "$bak_id" "TrustTunnel (TLS/SNI)"
++            return 1
++        fi
++    fi
+     if ! decoys_install_and_configure 1; then
+         _migrate_offer_rollback "$bak_id" "Публикация сайтов на новых доменах"
+         return 1
+@@ -445,6 +460,7 @@ migrate_menu_run() {
+                 local dom_mods=("modules/caddy.sh" "modules/xray.sh" "modules/decoys.sh" "modules/portal.sh")
+                 if protocols_is_enabled telemt; then dom_mods+=("modules/telemt.sh"); fi
+                 if protocols_is_enabled telemt_mtproto; then dom_mods+=("modules/telemt_mtproto.sh"); fi
++                if protocols_is_enabled trusttunnel; then dom_mods+=("modules/trusttunnel.sh"); fi
+                 _migrate_require_modules "${dom_mods[@]}" && _migrate_mode_domain
+                 ui_pause
+                 ;;
+@@ -453,6 +469,7 @@ migrate_menu_run() {
+                 if protocols_is_enabled amneziawg; then both_mods+=("modules/amneziawg.sh"); fi
+                 if protocols_is_enabled telemt; then both_mods+=("modules/telemt.sh"); fi
+                 if protocols_is_enabled telemt_mtproto; then both_mods+=("modules/telemt_mtproto.sh"); fi
++                if protocols_is_enabled trusttunnel; then both_mods+=("modules/trusttunnel.sh"); fi
+                 _migrate_require_modules "${both_mods[@]}" && _migrate_mode_ip_and_domain
+                 ui_pause
+                 ;;
+diff --git a/modules/portal.sh b/modules/portal.sh
+index 8b6936f..06067ef 100644
+--- a/modules/portal.sh
++++ b/modules/portal.sh
+@@ -399,12 +399,13 @@ def render_dashboard_page(theme: dict) -> bytes:
+     happ_url = html.escape(c["happ_url"])
+     karing_sub_url = html.escape(c["karing_sub_url"])
+     karing_url = html.escape(c["karing_url"])
+-    en = CFG.get("enabled_protocols") or {"xray": True, "naive": True, "amneziawg": True, "telemt": True, "mieru": False, "telemt_mtproto": False}
++    en = CFG.get("enabled_protocols") or {"xray": True, "naive": True, "amneziawg": True, "telemt": True, "mieru": False, "telemt_mtproto": False, "trusttunnel": False}
+     en_naive = bool(en.get("naive", True))
+     en_awg = bool(en.get("amneziawg", True))
+     en_telemt = bool(en.get("telemt", True))
+     en_mieru = bool(en.get("mieru", False))
+     en_mtproto = bool(en.get("telemt_mtproto", False))
++    en_tt = bool(en.get("trusttunnel", False))
+ 
+     vless_uri = html.escape(c["vless_uri"])
+     vless_grpc_uri = html.escape(c.get("vless_grpc_uri", ""))
+@@ -428,6 +429,13 @@ def render_dashboard_page(theme: dict) -> bytes:
+     mtproto_tme = html.escape(c.get("telemt_mtproto_tme_url", ""))
+     mtproto_port = html.escape(str(c.get("telemt_mtproto_port", "")))
+     mtproto_sni = html.escape(c.get("telemt_mtproto_sni", ""))
++    tt_deeplink = html.escape(c.get("trusttunnel_deeplink", ""))
++    tt_toml = html.escape(c.get("trusttunnel_toml", ""))
++    tt_host = html.escape(c.get("trusttunnel_hostname", ""))
++    tt_addr = html.escape(c.get("trusttunnel_address", ""))
++    tt_user = html.escape(c.get("trusttunnel_user", ""))
++    tt_pass = html.escape(c.get("trusttunnel_password", ""))
++    tt_crak = html.escape(c.get("trusttunnel_crak", ""))
+ 
+     show_naive = bool(en_naive and naive_uri)
+     show_mieru = bool(en_mieru and (mieru_tcp_uri or mieru_udp_uri or mieru_uri or mieru_json))
+@@ -435,20 +443,51 @@ def render_dashboard_page(theme: dict) -> bytes:
+     show_telemt = bool(en_telemt and telemt_tg)
+     show_mtproto = bool(en_mtproto and mtproto_tg)
+     show_tg = show_telemt or show_mtproto
++    show_tt = bool(en_tt and (tt_deeplink or tt_toml))
+ 
+     tab_btn_nm = '      <button type="button" class="tab-btn" data-tab-target="tab-naive-mieru">NaiveProxy / Mieru</button>\n' if show_nm else ""
+     tab_btn_tg = '      <button type="button" class="tab-btn" data-tab-target="tab-telegram">Telegram</button>\n' if show_tg else ""
++    tab_btn_tt = '      <button type="button" class="tab-btn" data-tab-target="tab-trusttunnel">TrustTunnel</button>\n' if show_tt else ""
+     tab_btn_awg = (
+         '      <button type="button" class="tab-btn" data-tab-target="tab-awg">AmneziaWG 3.1</button>\n'
+         '      <button type="button" class="tab-btn" data-tab-target="tab-awg-routing">Amnezia Routing</button>\n'
+     ) if en_awg else ""
+ 
++    tt_crak_row = f"\n          <tr><th>TLS Auth Key</th><td><code>{tt_crak}</code></td></tr>" if tt_crak else ""
++    sec_tt = f"""
++    <section class="card tab-panel" id="tab-trusttunnel">
++      <h2>TrustTunnel</h2>
++      <div class="sub-card">
++        <strong>Deep Link (<code>tt://</code>)</strong>
++        <div class="code-box" id="code-tt-link">{tt_deeplink}</div>
++        <div class="actions-row">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-tt-link">Copy tt:// Link</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/trusttunnel" data-qr-title="TrustTunnel">QR</button>
++        </div>
++        <table class="kv-table">
++          <tr><th>Host / SNI</th><td>{tt_host}</td></tr>
++          <tr><th>Address / Port</th><td>{tt_addr}</td></tr>
++          <tr><th>Transport</th><td>HTTP/3 (QUIC) / HTTP/2 (TLS)</td></tr>
++          <tr><th>Username</th><td>{tt_user}</td></tr>
++          <tr><th>Password</th><td>{tt_pass}</td></tr>{tt_crak_row}
++        </table>
++      </div>
++      <div class="sub-card" style="margin-bottom:0;">
++        <strong>Client Configuration (<code>trusttunnel_client.toml</code>)</strong>
++        <div class="actions-row" style="margin-top:10px;">
++          <a class="btn btn-primary btn-sm" href="/download/trusttunnel_client.toml">Download .toml File</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-tt-toml">Copy TOML</button>
++        </div>
++        <div class="code-box" id="code-tt-toml" style="margin-bottom:0;">{tt_toml}</div>
++      </div>
++    </section>
++""" if show_tt else ""
++
+     sec_awg = f"""
+     <section class="card tab-panel" id="tab-awg">
+-      <h2>AmneziaWG 3.1 (MTU 1280 + HeaderProtection)</h2>
++      <h2>AmneziaWG 3.1</h2>
+       <div class="sub-card">
+-        <strong>AmneziaVPN Key (Base64 <code>vpn://</code>)</strong>
+-        <p class="subtitle" style="margin:6px 0 10px;">Paste directly into AmneziaVPN (&ldquo;I have the data to connect&rdquo; &rarr; Key). Uses compatible <code>I1 = &lt;b 0xc700000001&gt;&lt;r 32&gt;</code> without <code>&lt;c&gt;</code>/<code>&lt;t&gt;</code> tags.</p>
++        <strong>AmneziaVPN Key (<code>vpn://</code>)</strong>
+         <div class="code-box" id="code-awg-vpn">{awg_vpn_uri}</div>
+         <div class="actions-row" style="margin-bottom:0;">
+           <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-awg-vpn">Copy vpn:// Key</button>
+@@ -457,7 +496,7 @@ def render_dashboard_page(theme: dict) -> bytes:
+       </div>
+ 
+       <div class="sub-card" style="margin-bottom:0;">
+-        <strong>Raw Configuration File (<code>.conf</code>)</strong>
++        <strong>Configuration File (<code>.conf</code>)</strong>
+         <div class="actions-row" style="margin-top:10px;">
+           <a class="btn btn-primary btn-sm" href="/download/amneziawg.conf">Download .conf File</a>
+           <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-awg">Copy .conf</button>
+@@ -467,15 +506,9 @@ def render_dashboard_page(theme: dict) -> bytes:
+     </section>
+ 
+     <section class="card tab-panel" id="tab-awg-routing">
+-      <h2>AmneziaVPN Split Tunneling (Routing Rules)</h2>
+-      <div class="alert-info">
+-        Импорт в <strong>AmneziaVPN &rarr; Настройки &rarr; Раздельное туннелирование &rarr; Сайты</strong>: выберите режим <strong>&laquo;Адреса из списка не должны открываться через VPN&raquo;</strong>, нажмите <strong>&vellip; &rarr; Заменить список сайтов</strong> и загрузите скачанный файл.
+-      </div>
+-
++      <h2>Amnezia Routing</h2>
+       <div class="sub-card">
+         <strong>1. amnezia.json</strong>
+-        <p class="subtitle" style="margin:6px 0 4px;">2000+ доменов российских сервисов + локальные зоны (localhost, lan, home.arpa)</p>
+-        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Точечный обход: только известные RU-сервисы идут мимо VPN.</p>
+         <div class="code-box" id="code-amz-domains">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia.json</div>
+         <div class="actions-row" style="margin-bottom:0;">
+           <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia.json" target="_blank" rel="noopener noreferrer">Download amnezia.json</a>
+@@ -485,8 +518,6 @@ def render_dashboard_page(theme: dict) -> bytes:
+ 
+       <div class="sub-card">
+         <strong>2. amnezia-ip-lite.json</strong>
+-        <p class="subtitle" style="margin:6px 0 4px;">~650 IPv4-подсетей &mdash; только сети, где реально живут сервисы из наших категорий</p>
+-        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Android и iOS. Компактный и точный: работает там, где полный IP-список не поднимается.</p>
+         <div class="code-box" id="code-amz-ip-lite">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip-lite.json</div>
+         <div class="actions-row" style="margin-bottom:0;">
+           <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip-lite.json" target="_blank" rel="noopener noreferrer">Download amnezia-ip-lite.json</a>
+@@ -496,8 +527,6 @@ def render_dashboard_page(theme: dict) -> bytes:
+ 
+       <div class="sub-card" style="margin-bottom:0;">
+         <strong>3. amnezia-ip.json</strong>
+-        <p class="subtitle" style="margin:6px 0 4px;">12 800+ IPv4-подсетей (CIDR) &mdash; весь российский сегмент интернета</p>
+-        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Десктоп, максимальное покрытие: любой RU-адрес идёт напрямую.</p>
+         <div class="code-box" id="code-amz-ip">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip.json</div>
+         <div class="actions-row" style="margin-bottom:0;">
+           <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip.json" target="_blank" rel="noopener noreferrer">Download amnezia-ip.json</a>
+@@ -668,7 +697,7 @@ def render_dashboard_page(theme: dict) -> bytes:
+     <div class="tabs-bar" role="tablist">
+       <button type="button" class="tab-btn active" data-tab-target="tab-subs">Subscriptions (HAPP / Karing)</button>
+       <button type="button" class="tab-btn" data-tab-target="tab-xray">XRAY</button>
+-{tab_btn_nm}{tab_btn_tg}{tab_btn_awg}    </div>
++{tab_btn_nm}{tab_btn_tg}{tab_btn_tt}{tab_btn_awg}    </div>
+ 
+     <section class="card tab-panel active" id="tab-subs">
+       <h2>Subscriptions (HAPP / Karing)</h2>
+@@ -730,7 +759,7 @@ def render_dashboard_page(theme: dict) -> bytes:
+         </table>
+       </div>
+     </section>
+-{sec_nm}{sec_tg}{sec_awg}  </main>
++{sec_nm}{sec_tg}{sec_tt}{sec_awg}  </main>
+ 
+   <div class="modal-backdrop" id="qrModal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+     <div class="modal-box">
+@@ -913,6 +942,18 @@ class PortalHandler(http.server.BaseHTTPRequestHandler):
+                 )
+                 return
+ 
++            if path == "/download/trusttunnel_client.toml":
++                if not CFG.get("enabled_protocols", {}).get("trusttunnel", False) or not CFG["clients"].get("trusttunnel_toml"):
++                    self._send(404, b"Not found", "text/plain; charset=utf-8")
++                    return
++                body = CFG["clients"]["trusttunnel_toml"].encode("utf-8")
++                self._send(
++                    200,
++                    body,
++                    "application/octet-stream",
++                    [("Content-Disposition", 'attachment; filename="trusttunnel_client.toml"')],
++                )
++                return
+ 
+             self._send(200, render_dashboard_page(load_theme()), "text/html; charset=utf-8")
+             return
+@@ -1026,7 +1067,9 @@ import base64
+ import hashlib
+ import json
+ import os
++import re
+ import struct
++import subprocess
+ import sys
+ import urllib.parse
+ import zlib
+@@ -1048,12 +1091,14 @@ if "protocols" in ocfg and isinstance(ocfg["protocols"], dict):
+     en_telemt = bool(ocfg["protocols"].get("telemt", False))
+     en_mieru = bool(ocfg["protocols"].get("mieru", False))
+     en_mtproto = bool(ocfg["protocols"].get("telemt_mtproto", False))
++    en_tt = bool(ocfg["protocols"].get("trusttunnel", False))
+ else:
+     en_naive = True
+     en_awg = True
+     en_telemt = True
+     en_mieru = False
+     en_mtproto = False
++    en_tt = False
+ 
+ domains = ocfg["domains"]
+ roles = domains["roles"]
+@@ -1061,6 +1106,7 @@ base_d = domains["base"]
+ xhttp_d = roles["xhttp"]
+ naive_d = roles.get("naive", "") if en_naive else ""
+ telemt_d = roles.get("telemt", "") if en_telemt else ""
++tt_d = roles.get("trusttunnel", "") if en_tt else ""
+ hy2_d = roles["hysteria"]
+ portal_d = roles["portal"]
+ 
+@@ -1510,12 +1556,66 @@ else:
+     mieru_json = ""
+     mieru_ports_str = ""
+ 
++tt_sec = sec.get("trusttunnel") or {}
++tt_deeplink = ""
++tt_toml = ""
++tt_host = ""
++tt_addr = ""
++tt_user = ""
++tt_pass = ""
++tt_crak = ""
++
++if en_tt:
++    tt_user = str(tt_sec.get("user") or "")
++    tt_pass = str(tt_sec.get("password") or "")
++    tt_port = str(tt_sec.get("port") or "")
++    tt_host = str(tt_sec.get("hostname") or tt_d or hy2_d or "")
++    tt_crak = str(tt_sec.get("client_random_auth_key") or "")
++    tt_tls_prof = str(tt_sec.get("tls_profile") or "")
++    tt_addr = f"{pub_ip}:{tt_port}" if (pub_ip and tt_port) else ""
++
++    tt_bin = "/opt/trusttunnel/bin/trusttunnel_endpoint"
++    tt_vpn_cfg = "/etc/trusttunnel/vpn.toml"
++    tt_hosts_cfg = "/etc/trusttunnel/hosts.toml"
++    if tt_user and tt_addr and os.path.isfile(tt_bin) and os.path.isfile(tt_vpn_cfg) and os.path.isfile(tt_hosts_cfg):
++        base_cmd = [
++            tt_bin,
++            tt_vpn_cfg,
++            tt_hosts_cfg,
++            "-c", tt_user,
++            "-a", tt_addr,
++            "--name", "Omega-TrustTunnel",
++            "--dns-upstream", "tls://1.1.1.1",
++            "--dns-upstream", "tls://8.8.8.8",
++        ]
++        if tt_crak:
++            base_cmd.extend(["--client-random-auth-key", tt_crak])
++        if tt_tls_prof:
++            base_cmd.extend(["--tls-profile", tt_tls_prof])
++
++        try:
++            r_dl = subprocess.run(base_cmd + ["--format", "deeplink"], capture_output=True, text=True, timeout=10, check=False)
++            if r_dl.returncode == 0 and r_dl.stdout:
++                m_tt = re.search(r"tt://\?[A-Za-z0-9_=-]+", r_dl.stdout)
++                if m_tt:
++                    tt_deeplink = m_tt.group(0)
++        except Exception:
++            tt_deeplink = ""
++
++        try:
++            r_tm = subprocess.run(base_cmd + ["--format", "toml"], capture_output=True, text=True, timeout=10, check=False)
++            if r_tm.returncode == 0 and r_tm.stdout:
++                tt_toml = r_tm.stdout.strip() + "\n"
++        except Exception:
++            tt_toml = ""
++
+ karing_uris = (
+     [vless_uri]
+     + ([vless_grpc_uri] if vless_grpc_uri else [])
+     + [hy2_uri]
+     + ([naive_uri] if en_naive and naive_uri else [])
+     + (mieru_karing_uris if en_mieru else [])
++    + ([tt_deeplink] if en_tt and tt_deeplink else [])
+ )
+ karing_raw = "\n".join(karing_uris) + "\n"
+ karing_sub_b64 = base64.b64encode(karing_raw.encode("utf-8")).decode("ascii")
+@@ -1698,6 +1798,8 @@ if en_mieru and mieru_tcp_uri:
+     qr_targets["mieru-tcp"] = mieru_tcp_uri
+ if en_mieru and mieru_udp_uri:
+     qr_targets["mieru-udp"] = mieru_udp_uri
++if en_tt and tt_deeplink:
++    qr_targets["trusttunnel"] = tt_deeplink
+ 
+ payload = {
+     "enabled_protocols": {
+@@ -1707,6 +1809,7 @@ payload = {
+         "telemt": en_telemt,
+         "mieru": en_mieru,
+         "telemt_mtproto": en_mtproto,
++        "trusttunnel": en_tt,
+     },
+     "domains": {"base": base_d, "portal": portal_d},
+     "auth": {
+@@ -1753,6 +1856,14 @@ payload = {
+         "mieru_transport": m_tr,
+         "mieru_ports": mieru_ports_str,
+         "mieru_egress": m_egress,
++        "trusttunnel_domain": tt_host,
++        "trusttunnel_deeplink": tt_deeplink,
++        "trusttunnel_toml": tt_toml,
++        "trusttunnel_hostname": tt_host,
++        "trusttunnel_address": tt_addr,
++        "trusttunnel_user": tt_user,
++        "trusttunnel_password": tt_pass,
++        "trusttunnel_crak": tt_crak,
+     },
+     "qr_targets": qr_targets,
+ }
+diff --git a/modules/reinstall.sh b/modules/reinstall.sh
+index 91d19f4..67712d7 100644
+--- a/modules/reinstall.sh
++++ b/modules/reinstall.sh
+@@ -10,7 +10,7 @@ _reinstall_clean_dir_contents() {
+ _reinstall_stop_proxy_services() {
+     local awg_unit="awg-quick@${OMEGA_AWG_IFACE:-awg0}.service"
+     local svc
+-    for svc in omega-portal.service tproxy-server.service telemt.service "$awg_unit" xray.service caddy.service; do
++    for svc in omega-portal.service trusttunnel.service telemt-mtproto.service mita.service tproxy-server.service telemt.service "$awg_unit" xray.service caddy.service; do
+         systemctl stop "$svc" 2>/dev/null || true
+     done
+ }
+@@ -22,6 +22,9 @@ _reinstall_restart_all_services() {
+     for svc in nftables.service fail2ban.service xray.service "$awg_unit" telemt.service tproxy-server.service omega-portal.service caddy.service; do
+         systemctl restart "$svc" 2>/dev/null || log_warning "reinstall" "Не удалось перезапустить ${svc}."
+     done
++    if protocols_is_enabled trusttunnel && systemctl is-enabled --quiet trusttunnel.service 2>/dev/null; then
++        systemctl restart trusttunnel.service 2>/dev/null || log_warning "reinstall" "Не удалось перезапустить trusttunnel.service."
++    fi
+ }
+ 
+ _reinstall_offer_rollback() {
+@@ -109,6 +112,14 @@ _reinstall_run_stack_pipeline() {
+     elif ! protocols_is_enabled telemt; then
+         state_update_jq '.proxy.components.telemt_mtproto = "disabled"'
+     fi
++    if protocols_is_enabled trusttunnel; then
++        if ! trusttunnel_install_and_configure --keep-port; then
++            _reinstall_offer_rollback "$bak_id" "TrustTunnel"
++            return 1
++        fi
++    else
++        state_update_jq '.proxy.components.trusttunnel = "disabled"'
++    fi
+     if ! decoys_install_and_configure "$force_theme"; then
+         _reinstall_offer_rollback "$bak_id" "Единое оформление сайтов (Decoys)"
+         return 1
+@@ -262,6 +273,8 @@ _reinstall_mode_full_scratch() {
+     rm -f "$OMEGA_AWG_CONF"
+     rm -f "${OMEGA_TELEMT_ETC_DIR}/telemt.toml"
+     _reinstall_clean_dir_contents "$OMEGA_TPROXY_ETC_DIR"
++    _reinstall_clean_dir_contents "$OMEGA_TRUSTTUNNEL_ETC_DIR"
++    _reinstall_clean_dir_contents "$OMEGA_TRUSTTUNNEL_CERT_DIR"
+     _reinstall_clean_dir_contents "$OMEGA_PORTAL_ETC_DIR"
+     _reinstall_clean_dir_contents "$OMEGA_WWW_DIR"
+ 
+@@ -283,7 +296,7 @@ _reinstall_mode_full_scratch() {
+         .proxy.installed = false
+         | .proxy.status = "reinstalling"
+         | .proxy.components = {}
+-        | del(.components.decoys, .components.portal, .components.amneziawg, .xray_client)
++        | del(.components.decoys, .components.portal, .components.amneziawg, .components.trusttunnel, .xray_client)
+     '
+ 
+     if [[ "$rebuild_bins" -eq 1 ]]; then
+@@ -326,6 +339,9 @@ _reinstall_require_enabled_stack() {
+     if protocols_is_enabled mieru || [[ -x "${OMEGA_MIERU_BIN:-/usr/local/bin/mita}" ]]; then
+         mods+=("modules/mieru.sh")
+     fi
++    if protocols_is_enabled trusttunnel || [[ -x "${OMEGA_TRUSTTUNNEL_BIN:-/opt/trusttunnel/bin/trusttunnel_endpoint}" ]]; then
++        mods+=("modules/trusttunnel.sh")
++    fi
+     _reinstall_require_modules "${mods[@]}"
+ }
+ 
+@@ -343,9 +359,10 @@ _reinstall_mode_component() {
+         printf '  6. Портал авторизации и конфигов (omega-portal + Fail2ban)\n'
+         printf '  7. Mieru (TCP/UDP, DIRECT или Xray SOCKS5)\n'
+         printf '  8. TeleMT MTProto (Fake-TLS ee + Self-SNI-Steal)\n'
++        printf '  9. TrustTunnel (HTTP/3 QUIC + HTTP/2 TLS)\n'
+         printf '  0. Назад\n'
+         ui_line
+-        printf '%bВыберите компонент [0-8]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите компонент [0-9]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r c_choice || return 0
+ 
+         case "$c_choice" in
+@@ -463,11 +480,22 @@ _reinstall_mode_component() {
+                 fi
+                 ui_pause
+                 ;;
++            9)
++                if ! protocols_is_enabled trusttunnel && [[ ! -x "$OMEGA_TRUSTTUNNEL_BIN" ]]; then
++                    log_warning "reinstall" "TrustTunnel не установлен на этом сервере. Установить его можно через Пункт 3 -> 10 -> 1."
++                elif ui_confirm "Переустановить TrustTunnel (перезагрузить бинарник и пересобрать конфиги)?" "Y"; then
++                    _reinstall_require_modules "modules/trusttunnel.sh" "modules/portal.sh" || { ui_pause; continue; }
++                    if trusttunnel_install_and_configure --force-bin && portal_install_and_configure; then
++                        log_success "reinstall" "TrustTunnel переустановлен и синхронизирован с порталом и подпиской Karing."
++                    fi
++                fi
++                ui_pause
++                ;;
+             0)
+                 return 0
+                 ;;
+             *)
+-                log_warning "reinstall" "Введите число от 0 до 8."
++                log_warning "reinstall" "Введите число от 0 до 9."
+                 ;;
+         esac
+     done
+@@ -496,7 +524,7 @@ reinstall_menu_run() {
+                 _reinstall_require_modules \
+                     "modules/caddy.sh" "modules/xray.sh" "modules/amneziawg.sh" \
+                     "modules/telemt.sh" "modules/telemt_mtproto.sh" "modules/mieru.sh" \
+-                    "modules/decoys.sh" "modules/portal.sh" \
++                    "modules/trusttunnel.sh" "modules/decoys.sh" "modules/portal.sh" \
+                     && _reinstall_mode_full_scratch
+                 ui_pause
+                 ;;
+diff --git a/omega-proxy.sh b/omega-proxy.sh
+index 08bb3ee..d8abfc2 100755
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -10,10 +10,10 @@ unset HISTFILE
+ OMEGA_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+ readonly OMEGA_ROOT
+ 
+-# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc8)
+-readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc8"
++# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc9)
++readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc9"
+ readonly OMEGA_REMOTE_REPO="${OMEGA_REMOTE_REPO:-EvgenyElizarenko/omega-proxy}"
+-readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc8}"
++readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc9}"
+ readonly OMEGA_REMOTE_BASE_URL="${OMEGA_REMOTE_BASE_URL:-https://raw.githubusercontent.com/${OMEGA_REMOTE_REPO}/${OMEGA_REMOTE_REF}}"
+ readonly OMEGA_FETCH_RETRIES="${OMEGA_FETCH_RETRIES:-3}"
+ readonly OMEGA_FETCH_CONNECT_TIMEOUT="${OMEGA_FETCH_CONNECT_TIMEOUT:-10}"
+@@ -22,15 +22,15 @@ readonly OMEGA_FETCH_MIN_FREE_KB="${OMEGA_FETCH_MIN_FREE_KB:-5120}"
+ 
+ # BEGIN_OMEGA_MANIFEST
+ declare -rA _OMEGA_MANIFEST_SHA256=(
+-    ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
+-    ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
++    ["core/acme.sh"]="8407deadd5f3bf9711b0df34a5498e01ce8876da3f32299c56dea9710ce2d75c"
++    ["core/backup.sh"]="5ea9f6f988c1a44c9b5210b1b919526b113575700bd95bdbba68814a5f163c67"
+     ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
+-    ["core/constants.sh"]="750b6e8eb3311b4b89955858a21de0d8e3cce0942dfed02fb4200ace5491eaeb"
+-    ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
++    ["core/constants.sh"]="0c8ed49e49ad3f585915fdf43658071aac30ca9c0e4fa8b8d8f7a280cface482"
++    ["core/domains.sh"]="4a1b2900573d8368420e5ccdd1528725245d90c341f735867bcfda1507e7063a"
+     ["core/lock.sh"]="d0454335b4946012536ca3c7af262930f2e103373b7443e049aeae488d86e33e"
+-    ["core/logging.sh"]="fc93aa43e3be3f382659b30b5f18e8c3c374da4c2a3eea674d61e296e3c8e3d6"
++    ["core/logging.sh"]="e02bc53d9c51d71ce723f6e06626c57f703a39d1c7215ae21e82f951395b8f2f"
+     ["core/resources.sh"]="d7fc68f896667a1506ff2c65cbb2770bed2dc08138a384e9f1484f339b2024ed"
+-    ["core/secrets.sh"]="534ffda539524cf91eea7a6b5ce8faba7aa6036ffd6472050425f62d1fff1f3a"
++    ["core/secrets.sh"]="505e748f946de209c99972d66e29b61dc499860d566d0e83cfc400931a586de7"
+     ["core/state.sh"]="b4daee03e28828444c7a4975eab15e64c3c26a6bbf8a557532eccd1cabc6a9ad"
+     ["core/transaction.sh"]="565725c8d61c2b6aacb7538803cf78c22d9503ec575cdacac8281ee87f8fce52"
+     ["core/ui.sh"]="f0116bce00c3cbe3b9b517ff78020f102492d5db94bed45cb3c803d3084bca61"
+@@ -38,13 +38,14 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
+     ["modules/caddy.sh"]="a4ea0b7f3521c00d995b59febbf848d14a9284cd30624e88fa7e191df4bf596d"
+     ["modules/decoys.sh"]="cb4f7d7db69215b12e2f215445a7345601f0b96752b53db3af5b4625101f6b98"
+     ["modules/init_server.sh"]="9027128254663ac9a57199529e8991e25f61b3722349df067c88f405e53ccd45"
+-    ["modules/maintenance.sh"]="f04872f1bcda883f2cbc15d9b6ceb67056105b285d5a40fb7034753583c2af56"
++    ["modules/maintenance.sh"]="c0fd71e98f53574d0d8db0570af5ebb07eacfe0bdf955367eea2ebf31d4dec4a"
+     ["modules/mieru.sh"]="9d4e0060a72a1b5be3a0ebaa6ee5f9611aa56dd344dc1b1c0e6ee5db91591da2"
+-    ["modules/migrate.sh"]="30727d53aaeaf36af15d939341b7e723d0e387c15089e39819c32bc14303f547"
+-    ["modules/portal.sh"]="5a12c603e0be3c0073a29f792593a446fe135550ea0592119a49b26ef3415fa1"
+-    ["modules/reinstall.sh"]="ec104e8186e33d99df8627b9c5d252bd8c4547e45b0b6ac07cb33832e64e1dc6"
++    ["modules/migrate.sh"]="e1cc0121b360cdd55cb4f784d8a8ddc90573b10b080ae71a40e2332dac3d2d04"
++    ["modules/portal.sh"]="cc0143204453405b6c3fa58a2d766cd88a47085f01072e07a9fc3b33772fce59"
++    ["modules/reinstall.sh"]="da6740557473a5a6eea996d86a27d2620d505793a9a5ae5f6de1ff378cb64ead"
+     ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
+     ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"
++    ["modules/trusttunnel.sh"]="4d0eb2c24478e06745981389e293a01b8e853164113f76446b433924cc425b47"
+     ["modules/xray.sh"]="b5ee444972fcee19220afeb3bf33ea13daf8ae4aa6a04d712400a7c01252ad42"
+ )
+ # END_OMEGA_MANIFEST
+@@ -62,6 +63,7 @@ declare -rA _OMEGA_MODULE_DEPS=(
+     ["modules/telemt.sh"]="core/secrets.sh core/transaction.sh modules/caddy.sh modules/telemt_mtproto.sh"
+     ["modules/telemt_mtproto.sh"]="core/backup.sh core/domains.sh core/secrets.sh core/transaction.sh modules/portal.sh"
+     ["modules/mieru.sh"]="core/backup.sh core/secrets.sh core/transaction.sh modules/portal.sh"
++    ["modules/trusttunnel.sh"]="core/backup.sh core/domains.sh core/secrets.sh core/transaction.sh modules/portal.sh"
+     ["modules/decoys.sh"]="core/domains.sh core/transaction.sh"
+     ["modules/portal.sh"]="core/domains.sh core/secrets.sh core/transaction.sh"
+     ["modules/maintenance.sh"]="core/backup.sh core/domains.sh core/secrets.sh"
+@@ -521,8 +523,8 @@ _omega_print_install_summary() {
+     p_pass="$(secrets_get '.portal.password')"
+ 
+     local happ_sub_url happ_url karing_sub_url karing_url
+-    local vless_uri vless_grpc_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url mieru_uri mieru_tcp_uri mieru_udp_uri telemt_mtproto_tg_url telemt_mtproto_tme_url
+-    local xhttp_d hy2_d naive_d telemt_d xhttp_fp awg_port mieru_tr mieru_ports mieru_egress telemt_mtproto_port telemt_mtproto_sni
++    local vless_uri vless_grpc_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url mieru_uri mieru_tcp_uri mieru_udp_uri telemt_mtproto_tg_url telemt_mtproto_tme_url tt_deeplink
++    local xhttp_d hy2_d naive_d telemt_d xhttp_fp awg_port mieru_tr mieru_ports mieru_egress telemt_mtproto_port telemt_mtproto_sni tt_host tt_addr
+ 
+     if [[ -r "$OMEGA_PORTAL_CONF" ]]; then
+         happ_sub_url="$(jq -r '.clients.happ_sub_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+@@ -550,6 +552,9 @@ _omega_print_install_summary() {
+         telemt_mtproto_tme_url="$(jq -r '.clients.telemt_mtproto_tme_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         telemt_mtproto_port="$(jq -r '.clients.telemt_mtproto_port // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         telemt_mtproto_sni="$(jq -r '.clients.telemt_mtproto_sni // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        tt_deeplink="$(jq -r '.clients.trusttunnel_deeplink // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        tt_host="$(jq -r '.clients.trusttunnel_hostname // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        tt_addr="$(jq -r '.clients.trusttunnel_address // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         xhttp_fp="$(jq -r '.clients.xhttp_fp // "firefox"' "$OMEGA_PORTAL_CONF" 2>/dev/null || echo "firefox")"
+     fi
+     awg_port="$(secrets_get '.amneziawg.port')"
+@@ -600,6 +605,11 @@ _omega_print_install_summary() {
+         printf '    Telegram URI: %s\n' "$telemt_mtproto_tg_url"
+         printf '    Web ссылка:   %s\n' "${telemt_mtproto_tme_url:--}"
+     fi
++    if protocols_is_enabled trusttunnel && [[ -n "$tt_deeplink" ]]; then
++        printf '  [TrustTunnel] (SNI: %s, %s, HTTP/3 + HTTP/2):\n' "${tt_host:--}" "${tt_addr:--}"
++        printf '    Deep Link:    %s\n' "$tt_deeplink"
++        printf '    Файл .toml:   https://%s/download/trusttunnel_client.toml (после входа в портал)\n' "$portal_d"
++    fi
+     ui_line
+ 
+     printf '%b4. Ссылки на подписки:%b\n' "$UI_BOLD" "$UI_RESET"
+@@ -617,6 +627,7 @@ _omega_print_install_summary() {
+     protocols_is_enabled telemt && svcs+=(telemt.service tproxy-server.service)
+     protocols_is_enabled mieru && svcs+=(mita.service)
+     protocols_is_enabled telemt_mtproto && svcs+=(telemt-mtproto.service)
++    protocols_is_enabled trusttunnel && svcs+=(trusttunnel.service)
+     svcs+=(omega-portal.service nftables.service fail2ban.service)
+ 
+     local svc st
+@@ -691,6 +702,9 @@ main_loop() {
+                     if protocols_is_enabled mieru; then
+                         plan_steps+=("Установка Mieru (TCP/UDP, DIRECT или Xray SOCKS5)")
+                     fi
++                    if protocols_is_enabled trusttunnel; then
++                        plan_steps+=("Установка TrustTunnel (HTTP/3 QUIC + HTTP/2 TLS, изолированный порт)")
++                    fi
+                     plan_steps+=(
+                         "Генерация единого оформления Zensical на активных доменах"
+                         "Развёртывание портала авторизации (Fail2ban) и панели конфигов/подписок"
+@@ -712,6 +726,9 @@ main_loop() {
+                         if protocols_is_enabled mieru; then
+                             req_mods+=("modules/mieru.sh")
+                         fi
++                        if protocols_is_enabled trusttunnel; then
++                            req_mods+=("modules/trusttunnel.sh")
++                        fi
+                         if ! omega_require_files "${req_mods[@]}"; then
+                             protocols_reset_selection
+                             ui_pause
+@@ -729,6 +746,10 @@ main_loop() {
+                             if protocols_is_enabled telemt && [[ -z "$(jq -r '.domains.roles.telemt // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)" ]]; then
+                                 missing_sub=1
+                             fi
++                            if protocols_is_enabled trusttunnel && [[ "$existing_acme" == "dns01" ]] \
++                                && [[ -z "$(jq -r '.domains.roles.trusttunnel // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)" ]]; then
++                                missing_sub=1
++                            fi
+                         fi
+                         if [[ -n "$existing_dom" && -n "$existing_acme" && "$missing_sub" -eq 0 ]]; then
+                             if ui_confirm "Использовать уже настроенные домены (${existing_dom}) и ACME (${existing_acme})?" "Y"; then
+@@ -762,6 +783,12 @@ main_loop() {
+                             state_update_jq '.proxy.components.mieru = "disabled"'
+                             log_info "main" "Mieru пропущен по выбору пользователя."
+                         fi
++                        if protocols_is_enabled trusttunnel; then
++                            trusttunnel_install_and_configure
++                        else
++                            state_update_jq '.proxy.components.trusttunnel = "disabled"'
++                            log_info "main" "TrustTunnel пропущен по выбору пользователя."
++                        fi
+                         decoys_install_and_configure
+                         portal_install_and_configure
+                         state_update_jq '.proxy.installed = true | .proxy.status = "installed"'
+--- /dev/null
++++ b/modules/trusttunnel.sh
+@@ -0,0 +1,1041 @@
++#!/usr/bin/env bash
++# Omega_Proxy — изолированный модуль TrustTunnel (официальный TrustTunnel/TrustTunnel, Rust)
++# Транспорт: HTTP/3 (QUIC, UDP) + HTTP/2 (TLS 1.2+, TCP) на выделенном порту (по умолчанию 10443)
++# TLS: Вариант A — выделенный нейтральный поддомен при ACME DNS-01 wildcard + fallback на сертификат hysteria при HTTP-01
++# Egress: прямой IPv4-выход (direct), IPv6 и приватные сети отключены
++
++_trusttunnel_ensure_user_and_dirs() {
++    if ! id -u "$OMEGA_TRUSTTUNNEL_USER" >/dev/null 2>&1; then
++        useradd --system --no-create-home --home-dir "$OMEGA_TRUSTTUNNEL_VAR_DIR" \
++            --shell /usr/sbin/nologin "$OMEGA_TRUSTTUNNEL_USER"
++        log_info "trusttunnel" "Создан системный пользователь '${OMEGA_TRUSTTUNNEL_USER}' (без shell)."
++    fi
++
++    mkdir -p "${OMEGA_TRUSTTUNNEL_OPT_DIR}/bin" \
++        "$OMEGA_TRUSTTUNNEL_ETC_DIR" \
++        "$OMEGA_TRUSTTUNNEL_VAR_DIR" \
++        "$OMEGA_TRUSTTUNNEL_CERT_DIR"
++
++    chown root:root "$OMEGA_TRUSTTUNNEL_OPT_DIR" "${OMEGA_TRUSTTUNNEL_OPT_DIR}/bin"
++    chmod 0755 "$OMEGA_TRUSTTUNNEL_OPT_DIR" "${OMEGA_TRUSTTUNNEL_OPT_DIR}/bin"
++
++    chown "root:${OMEGA_TRUSTTUNNEL_USER}" \
++        "$OMEGA_TRUSTTUNNEL_ETC_DIR" \
++        "$OMEGA_TRUSTTUNNEL_VAR_DIR" \
++        "$OMEGA_TRUSTTUNNEL_CERT_DIR"
++    chmod 0750 "$OMEGA_TRUSTTUNNEL_ETC_DIR" "$OMEGA_TRUSTTUNNEL_VAR_DIR" "$OMEGA_TRUSTTUNNEL_CERT_DIR"
++}
++
++_trusttunnel_port_in_spec() {
++    local port="$1"
++    local spec="$2"
++    [[ -z "$spec" ]] && return 1
++    if [[ "$spec" =~ ^([0-9]+)-([0-9]+)$ ]]; then
++        local lo="${BASH_REMATCH[1]}"
++        local hi="${BASH_REMATCH[2]}"
++        (( port >= lo && port <= hi )) && return 0
++        return 1
++    fi
++    [[ "$spec" =~ ^[0-9]+$ && "$port" -eq "$spec" ]] && return 0
++    return 1
++}
++
++_trusttunnel_is_port_busy_other() {
++    local port="$1"
++    local pid_lines=""
++    pid_lines="$(ss -tulnpH 2>/dev/null | awk -v p=":${port}" '$5 ~ (p "$") {print $0}' || true)"
++    [[ -z "$pid_lines" ]] && return 1
++    if grep -vq 'trusttunnel_end' <<< "$pid_lines"; then
++        return 0
++    fi
++    return 1
++}
++
++_trusttunnel_validate_port() {
++    local port="$1"
++    if [[ ! "$port" =~ ^[0-9]+$ ]] || (( port < 1024 || port > 65535 )); then
++        log_warning "trusttunnel" "Порт должен быть целым числом в диапазоне 1024–65535." >&2
++        return 1
++    fi
++
++    local ssh_port awg_port mt_port m_tcp m_udp
++    ssh_port="$(state_get '.init.ssh_port' '22')"
++    awg_port="$(secrets_get '.amneziawg.port' || true)"
++    mt_port="$(secrets_get '.telemt_mtproto.port' || true)"
++    m_tcp="$(secrets_get '.mieru.tcp_port_range' || true)"
++    [[ -z "$m_tcp" ]] && m_tcp="$(secrets_get '.mieru.tcp_port' || true)"
++    m_udp="$(secrets_get '.mieru.udp_port_range' || true)"
++    [[ -z "$m_udp" ]] && m_udp="$(secrets_get '.mieru.udp_port' || true)"
++
++    if [[ "$port" -eq 80 || "$port" -eq 443 || "$port" -eq 2019 || "$port" -eq 2398 \
++        || "$port" -eq 8080 || "$port" -eq 8081 || "$port" -eq "$ssh_port" ]]; then
++        log_warning "trusttunnel" "Порт ${port} зарезервирован базовыми службами (Caddy/Xray/SSH/TeleMT)." >&2
++        return 1
++    fi
++    if [[ -n "$awg_port" && "$awg_port" =~ ^[0-9]+$ && "$port" -eq "$awg_port" ]]; then
++        log_warning "trusttunnel" "Порт ${port} занят AmneziaWG." >&2
++        return 1
++    fi
++    if [[ -n "$mt_port" && "$mt_port" =~ ^[0-9]+$ && "$port" -eq "$mt_port" ]]; then
++        log_warning "trusttunnel" "Порт ${port} занят TeleMT MTProto." >&2
++        return 1
++    fi
++    if _trusttunnel_port_in_spec "$port" "$m_tcp" || _trusttunnel_port_in_spec "$port" "$m_udp"; then
++        log_warning "trusttunnel" "Порт ${port} пересекается с диапазоном портов Mieru." >&2
++        return 1
++    fi
++    if _trusttunnel_is_port_busy_other "$port"; then
++        log_warning "trusttunnel" "Порт ${port} уже прослушивается другим процессом в системе." >&2
++        return 1
++    fi
++    return 0
++}
++
++_trusttunnel_choose_port() {
++    local force_prompt="${1:-0}"
++    local existing_port=""
++    existing_port="$(secrets_get '.trusttunnel.port' || true)"
++
++    if [[ "$force_prompt" -ne 1 && -n "$existing_port" ]] && _trusttunnel_validate_port "$existing_port"; then
++        printf '%s' "$existing_port"
++        return 0
++    fi
++
++    local def_port="${existing_port:-$OMEGA_TRUSTTUNNEL_DEFAULT_PORT}"
++    if ! _trusttunnel_validate_port "$def_port" 2>/dev/null; then
++        def_port=10443
++        while ! _trusttunnel_validate_port "$def_port" 2>/dev/null; do
++            def_port=$(( 16#$(openssl rand -hex 2) % 35001 + 20000 ))
++        done
++    fi
++
++    printf '\n  TrustTunnel использует один внешний порт одновременно для %bTCP (HTTP/2)%b и %bUDP (HTTP/3 QUIC)%b.\n' \
++        "$UI_CYAN" "$UI_RESET" "$UI_CYAN" "$UI_RESET" >&2
++    printf '  Рекомендуемый свободный порт: %b%s%b\n' "$UI_CYAN" "$def_port" "$UI_RESET" >&2
++
++    local raw_port=""
++    while true; do
++        printf '%bВведите порт для TrustTunnel [1024-65535, Enter = %s]: %b' "$UI_BOLD" "$def_port" "$UI_RESET" >&2
++        IFS= read -r raw_port || return 1
++        raw_port="${raw_port:-$def_port}"
++        if _trusttunnel_validate_port "$raw_port"; then
++            printf '%s' "$raw_port"
++            return 0
++        fi
++    done
++}
++
++_trusttunnel_set_config_enabled() {
++    local flag="$1"
++    local tt_domain="${2:-}"
++    [[ -f "$OMEGA_CONFIG_FILE" ]] || return 0
++
++    local admin_group now tmp
++    admin_group="$(state_get '.init.admin_user' 'root')"
++    now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
++    tmp="$(mktemp "${OMEGA_ETC_DIR}/.config.XXXXXX")" || return 1
++    chmod 0640 "$tmp"
++
++    jq \
++        --arg now "$now" \
++        --argjson en "$flag" \
++        --arg dom "$tt_domain" \
++        '.updated_at = $now
++        | .protocols = ((.protocols // {}) + {trusttunnel: $en})
++        | (if $en and ($dom != "") then .domains.roles.trusttunnel = $dom
++           elif (not $en) then del(.domains.roles.trusttunnel)
++           else . end)' \
++        "$OMEGA_CONFIG_FILE" > "$tmp"
++
++    jq empty "$tmp"
++    chown "root:${admin_group}" "$tmp" 2>/dev/null || chown root:root "$tmp"
++    chmod 0640 "$tmp"
++    mv -f "$tmp" "$OMEGA_CONFIG_FILE"
++}
++
++# Вариант A для TLS:
++# - при ACME DNS-01 wildcard: выделенный нейтральный поддомен (.domains.roles.trusttunnel) + wildcard-сертификат lego
++# - при ACME HTTP-01: автоматический fallback на домен hysteria и его сертификат (без правок Caddyfile)
++_trusttunnel_resolve_domain_and_sync_certs() {
++    local acme_mode base_domain hy2_d tt_d=""
++    acme_mode="$(jq -r '.acme.mode // "dns01"' "$OMEGA_CONFIG_FILE" 2>/dev/null || echo "dns01")"
++    base_domain="$(jq -r '.domains.base // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)"
++    hy2_d="$(jq -r '.domains.roles.hysteria // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)"
++    tt_d="$(jq -r '.domains.roles.trusttunnel // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)"
++
++    local src_crt="" src_key="" effective_host=""
++
++    if [[ "$acme_mode" == "dns01" && -n "$base_domain" ]]; then
++        # Убеждаемся, что у TrustTunnel есть выделенный нейтральный поддомен под *.base_domain
++        if [[ -z "$tt_d" ]]; then
++            local used_subs=()
++            while IFS= read -r s; do
++                [[ -n "$s" ]] && used_subs+=("$s")
++            done < <(jq -r '.domains.roles | to_entries[] | .value' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)
++
++            local cand="" prefix="" suffix="" idx=0 clash=0 u=""
++            while true; do
++                idx=$(( 16#$(openssl rand -hex 2) % ${#_OMEGA_NEUTRAL_PREFIXES[@]} ))
++                prefix="${_OMEGA_NEUTRAL_PREFIXES[$idx]}"
++                suffix="$(secrets_gen_alnum 4 | tr '[:upper:]' '[:lower:]')"
++                cand="${prefix}-${suffix}.${base_domain}"
++                clash=0
++                for u in "${used_subs[@]}"; do
++                    [[ "$u" == "$cand" ]] && clash=1 && break
++                done
++                [[ "$clash" -eq 0 ]] && break
++            done
++
++            printf '\n  Режим TLS: %bDNS-01 Wildcard (*.%s)%b — для TrustTunnel назначается отдельный поддомен.\n' \
++                "$UI_CYAN" "$base_domain" "$UI_RESET" >&2
++            printf '  Сгенерированный нейтральный поддомен: %b%s%b\n' "$UI_GREEN" "$cand" "$UI_RESET" >&2
++            if ui_confirm "Использовать поддомен ${cand} для TrustTunnel?" "Y"; then
++                tt_d="$cand"
++            else
++                local lbl=""
++                while true; do
++                    printf '%bВведите поддомен (левую часть перед .%s): %b' "$UI_BOLD" "$base_domain" "$UI_RESET" >&2
++                    IFS= read -r lbl || return 1
++                    lbl="${lbl,,}"
++                    lbl="${lbl// /}"
++                    if _domains_validate_label "$lbl"; then
++                        tt_d="${lbl}.${base_domain}"
++                        break
++                    fi
++                    log_warning "trusttunnel" "Некорректный или запрещённый поддомен: '${lbl}'." >&2
++                done
++            fi
++
++            if declare -F domains_verify_dns >/dev/null 2>&1 && [[ -n "${OMEGA_PRIMARY_IPV4:-}" ]]; then
++                domains_verify_dns "$base_domain" "$OMEGA_PRIMARY_IPV4" 0 "$tt_d" \
++                    || log_warning "trusttunnel" "DNS для ${tt_d} не подтверждён (проверьте wildcard A-запись *.${base_domain})."
++            fi
++        fi
++
++        effective_host="$tt_d"
++        if [[ -s "${OMEGA_ACME_DIR}/certificates/${base_domain}.crt" && -s "${OMEGA_ACME_DIR}/certificates/${base_domain}.key" ]]; then
++            src_crt="${OMEGA_ACME_DIR}/certificates/${base_domain}.crt"
++            src_key="${OMEGA_ACME_DIR}/certificates/${base_domain}.key"
++        elif [[ -s "${OMEGA_CADDY_CERT_DIR}/fullchain.pem" && -s "${OMEGA_CADDY_CERT_DIR}/privkey.pem" ]]; then
++            src_crt="${OMEGA_CADDY_CERT_DIR}/fullchain.pem"
++            src_key="${OMEGA_CADDY_CERT_DIR}/privkey.pem"
++        fi
++    else
++        # HTTP-01 fallback: используем домен и сертификат hysteria без изменения Caddyfile
++        if [[ -z "$hy2_d" ]]; then
++            log_error "trusttunnel" "Не найден домен hysteria в ${OMEGA_CONFIG_FILE} для режима HTTP-01."
++            return 1
++        fi
++        effective_host="$hy2_d"
++        log_info "trusttunnel" "Режим ACME '${acme_mode}': используется сертификат и SNI домена ${effective_host} (fallback HTTP-01)."
++
++        if [[ -s "${OMEGA_XRAY_CERT_DIR}/fullchain.pem" && -s "${OMEGA_XRAY_CERT_DIR}/privkey.pem" ]]; then
++            src_crt="${OMEGA_XRAY_CERT_DIR}/fullchain.pem"
++            src_key="${OMEGA_XRAY_CERT_DIR}/privkey.pem"
++        else
++            local caddy_crt="" caddy_key=""
++            caddy_crt="$(find /var/lib/caddy/.local/share/caddy/certificates -type f -name "${effective_host}.crt" 2>/dev/null | head -n 1 || true)"
++            caddy_key="$(find /var/lib/caddy/.local/share/caddy/certificates -type f -name "${effective_host}.key" 2>/dev/null | head -n 1 || true)"
++            if [[ -n "$caddy_crt" && -s "$caddy_crt" && -n "$caddy_key" && -s "$caddy_key" ]]; then
++                src_crt="$caddy_crt"
++                src_key="$caddy_key"
++            fi
++        fi
++    fi
++
++    if [[ -z "$src_crt" || -z "$src_key" || ! -s "$src_crt" || ! -s "$src_key" ]]; then
++        log_error "trusttunnel" "Не найдены валидные TLS-сертификаты для TrustTunnel (${effective_host})."
++        return 1
++    fi
++
++    _trusttunnel_ensure_user_and_dirs
++    install -m 0640 -o root -g "$OMEGA_TRUSTTUNNEL_USER" "$src_crt" "${OMEGA_TRUSTTUNNEL_CERT_DIR}/fullchain.pem"
++    install -m 0640 -o root -g "$OMEGA_TRUSTTUNNEL_USER" "$src_key" "${OMEGA_TRUSTTUNNEL_CERT_DIR}/privkey.pem"
++
++    secrets_update_jq '.trusttunnel = ((.trusttunnel // {}) + {hostname: $h, cert_mode: $m})' \
++        --arg h "$effective_host" --arg m "$acme_mode"
++
++    if [[ "$acme_mode" == "dns01" ]]; then
++        _trusttunnel_set_config_enabled true "$effective_host"
++    else
++        _trusttunnel_set_config_enabled true ""
++    fi
++
++    log_success "trusttunnel" "TLS-сертификат синхронизирован в ${OMEGA_TRUSTTUNNEL_CERT_DIR} (SNI: ${effective_host})."
++}
++
++trusttunnel_sync_certs() {
++    _trusttunnel_resolve_domain_and_sync_certs
++}
++
++trusttunnel_install_binary() {
++    local force_reinstall="${1:-0}"
++    local cur_ver=""
++    if [[ "$force_reinstall" -ne 1 && -x "$OMEGA_TRUSTTUNNEL_BIN" ]]; then
++        cur_ver="$("$OMEGA_TRUSTTUNNEL_BIN" --version 2>/dev/null | head -n 1 || true)"
++        if [[ -n "$cur_ver" ]]; then
++            log_info "trusttunnel" "Бинарник TrustTunnel уже установлен (${cur_ver}) — пропуск загрузки."
++            return 0
++        fi
++    fi
++
++    local arch_raw arch_suffix
++    arch_raw="$(uname -m)"
++    case "$arch_raw" in
++        x86_64|amd64) arch_suffix="linux-x86_64.tar.gz" ;;
++        aarch64|arm64) arch_suffix="linux-aarch64.tar.gz" ;;
++        *)
++            log_error "trusttunnel" "Неподдерживаемая архитектура для TrustTunnel: ${arch_raw}."
++            return 1
++            ;;
++    esac
++
++    log_info "trusttunnel" "Запрос последнего стабильного релиза TrustTunnel/TrustTunnel на GitHub..."
++    local api_json=""
++    if ! api_json="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
++        --connect-timeout 15 --max-time 45 \
++        -H "Accept: application/vnd.github+json" \
++        "https://api.github.com/repos/TrustTunnel/TrustTunnel/releases/latest")"; then
++        log_error "trusttunnel" "Не удалось получить метаданные релиза TrustTunnel с GitHub API."
++        return 1
++    fi
++
++    local tag="" asset_name="" asset_url="" asset_digest="" sha_asset_url=""
++    tag="$(jq -r '.tag_name // empty' <<< "$api_json")"
++    asset_name="$(jq -r --arg suf "$arch_suffix" '
++        [.assets[] | select((.name | endswith($suf)) and ((.name | contains("dbgsym")) | not))][0].name // empty
++    ' <<< "$api_json")"
++    asset_url="$(jq -r --arg suf "$arch_suffix" '
++        [.assets[] | select((.name | endswith($suf)) and ((.name | contains("dbgsym")) | not))][0].browser_download_url // empty
++    ' <<< "$api_json")"
++    asset_digest="$(jq -r --arg suf "$arch_suffix" '
++        [.assets[] | select((.name | endswith($suf)) and ((.name | contains("dbgsym")) | not))][0].digest // empty
++    ' <<< "$api_json")"
++    sha_asset_url="$(jq -r --arg n "$asset_name" '
++        [.assets[] | select(.name == ($n + ".sha256") or .name == "SHA256SUMS" or .name == "checksums.txt")][0].browser_download_url // empty
++    ' <<< "$api_json")"
++
++    if [[ -z "$tag" || -z "$asset_name" || -z "$asset_url" ]]; then
++        log_error "trusttunnel" "В официальном релизе TrustTunnel не найден архив для ${arch_suffix}."
++        return 1
++    fi
++
++    local expected_sha=""
++    if [[ "$asset_digest" =~ ^sha256:([0-9a-fA-F]{64})$ ]]; then
++        expected_sha="${BASH_REMATCH[1],,}"
++    fi
++
++    local tmp_dir=""
++    tmp_dir="$(mktemp -d /tmp/omega-trusttunnel-dl.XXXXXX)" || return 1
++
++    if [[ -z "$expected_sha" && -n "$sha_asset_url" ]]; then
++        if curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
++            --connect-timeout 15 --max-time 45 \
++            "$sha_asset_url" -o "${tmp_dir}/checksum.txt"; then
++            expected_sha="$(grep -F "$asset_name" "${tmp_dir}/checksum.txt" | awk '{print tolower($1)}' | head -n 1 || true)"
++            if [[ -z "$expected_sha" ]]; then
++                expected_sha="$(awk 'NR==1 {print tolower($1)}' "${tmp_dir}/checksum.txt" || true)"
++            fi
++        fi
++    fi
++
++    if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ]]; then
++        rm -rf "$tmp_dir"
++        log_error "trusttunnel" "Официальный релиз ${tag} не содержит проверяемой контрольной суммы SHA-256 — установка прервана."
++        return 1
++    fi
++
++    log_info "trusttunnel" "Загрузка ${asset_name} (${tag}) и проверка SHA-256..."
++    if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
++        --connect-timeout 15 --max-time 180 \
++        "$asset_url" -o "${tmp_dir}/${asset_name}"; then
++        rm -rf "$tmp_dir"
++        log_error "trusttunnel" "Ошибка загрузки архива ${asset_name}."
++        return 1
++    fi
++
++    local actual_sha=""
++    actual_sha="$(sha256sum "${tmp_dir}/${asset_name}" | awk '{print tolower($1)}')"
++    if [[ "$actual_sha" != "$expected_sha" ]]; then
++        rm -rf "$tmp_dir"
++        log_error "trusttunnel" "Несовпадение SHA-256 для ${asset_name} (ожидалось ${expected_sha}, получено ${actual_sha})."
++        return 1
++    fi
++    log_success "trusttunnel" "Контрольная сумма SHA-256 для ${asset_name} подтверждена."
++
++    mkdir -p "${tmp_dir}/extract"
++    if ! tar -xzf "${tmp_dir}/${asset_name}" -C "${tmp_dir}/extract"; then
++        rm -rf "$tmp_dir"
++        log_error "trusttunnel" "Не удалось распаковать архив ${asset_name}."
++        return 1
++    fi
++
++    local bin_found=""
++    bin_found="$(find "${tmp_dir}/extract" -type f -name 'trusttunnel_endpoint' | head -n 1 || true)"
++    if [[ -z "$bin_found" || ! -f "$bin_found" ]]; then
++        rm -rf "$tmp_dir"
++        log_error "trusttunnel" "В архиве ${asset_name} не найден бинарник trusttunnel_endpoint."
++        return 1
++    fi
++
++    chmod 0755 "$bin_found"
++    if ! "$bin_found" --version >/dev/null 2>&1; then
++        rm -rf "$tmp_dir"
++        log_error "trusttunnel" "Проверка исполняемого файла trusttunnel_endpoint --version завершилась ошибкой."
++        return 1
++    fi
++
++    _trusttunnel_ensure_user_and_dirs
++    install -m 0755 -o root -g root "$bin_found" "${OMEGA_TRUSTTUNNEL_BIN}.new"
++    mv -f "${OMEGA_TRUSTTUNNEL_BIN}.new" "$OMEGA_TRUSTTUNNEL_BIN"
++
++    local bin_sha=""
++    bin_sha="$(sha256sum "$OMEGA_TRUSTTUNNEL_BIN" | awk '{print tolower($1)}')"
++    state_update_jq '.components.trusttunnel.version = $v | .components.trusttunnel.bin_sha256 = $s' \
++        --arg v "$tag" --arg s "$bin_sha"
++
++    rm -rf "$tmp_dir"
++    log_success "trusttunnel" "Бинарник trusttunnel_endpoint ${tag} установлен в ${OMEGA_TRUSTTUNNEL_BIN}."
++}
++
++_trusttunnel_render_configs() {
++    local tt_port tt_user tt_pass tt_host tt_crak
++    tt_port="$(secrets_get '.trusttunnel.port')"
++    tt_user="$(secrets_get '.trusttunnel.user')"
++    tt_pass="$(secrets_get '.trusttunnel.password')"
++    tt_host="$(secrets_get '.trusttunnel.hostname')"
++    tt_crak="$(secrets_get '.trusttunnel.client_random_auth_key' || true)"
++
++    if [[ -z "$tt_port" || -z "$tt_user" || -z "$tt_pass" || -z "$tt_host" ]]; then
++        log_error "trusttunnel" "Неполные параметры TrustTunnel в secrets.json (port/user/password/hostname)."
++        return 1
++    fi
++
++    _trusttunnel_ensure_user_and_dirs
++
++    local tmp_vpn tmp_hosts tmp_creds tmp_rules
++    tmp_vpn="$(mktemp "${OMEGA_TRUSTTUNNEL_ETC_DIR}/.vpn.toml.XXXXXX")" || return 1
++    tmp_hosts="$(mktemp "${OMEGA_TRUSTTUNNEL_ETC_DIR}/.hosts.toml.XXXXXX")" || { rm -f "$tmp_vpn"; return 1; }
++    tmp_creds="$(mktemp "${OMEGA_TRUSTTUNNEL_ETC_DIR}/.credentials.toml.XXXXXX")" || { rm -f "$tmp_vpn" "$tmp_hosts"; return 1; }
++    tmp_rules="$(mktemp "${OMEGA_TRUSTTUNNEL_ETC_DIR}/.rules.toml.XXXXXX")" || { rm -f "$tmp_vpn" "$tmp_hosts" "$tmp_creds"; return 1; }
++
++    cat > "$tmp_vpn" <<EOF
++# Omega_Proxy — конфигурация TrustTunnel (HTTP/3 QUIC + HTTP/2 TLS, IPv4-only direct egress)
++listen_address = "0.0.0.0:${tt_port}"
++credentials_file = "${OMEGA_TRUSTTUNNEL_CREDS}"
++rules_file = "${OMEGA_TRUSTTUNNEL_RULES}"
++ipv6_available = false
++allow_private_network_connections = false
++auth_failure_status_code = 404
++non_connect_auth_failure_status_code = 404
++
++[listen_protocols]
++[listen_protocols.http2]
++[listen_protocols.quic]
++recv_udp_payload_size = 1350
++send_udp_payload_size = 1350
++
++[forward_protocol]
++direct = {}
++EOF
++
++    cat > "$tmp_hosts" <<EOF
++# Omega_Proxy — TLS-хосты TrustTunnel
++[[main_hosts]]
++hostname = "${tt_host}"
++cert_chain_path = "${OMEGA_TRUSTTUNNEL_CERT_DIR}/fullchain.pem"
++private_key_path = "${OMEGA_TRUSTTUNNEL_CERT_DIR}/privkey.pem"
++EOF
++
++    cat > "$tmp_creds" <<EOF
++# Omega_Proxy — учётные данные клиентов TrustTunnel
++[[client]]
++username = "${tt_user}"
++password = "${tt_pass}"
++EOF
++
++    if [[ -n "$tt_crak" ]]; then
++        cat > "$tmp_rules" <<EOF
++# Omega_Proxy — правила доступа TrustTunnel (TLS client_random_auth_key включён)
++[[rule]]
++client_random_auth_key = "${tt_crak}"
++action = "allow"
++
++[[rule]]
++cidr = "0.0.0.0/0"
++action = "deny"
++EOF
++    else
++        cat > "$tmp_rules" <<'EOF'
++# Omega_Proxy — правила доступа TrustTunnel (разрешены все клиенты из credentials.toml)
++EOF
++    fi
++
++    chmod 0640 "$tmp_vpn" "$tmp_hosts" "$tmp_creds" "$tmp_rules"
++    chown "root:${OMEGA_TRUSTTUNNEL_USER}" "$tmp_vpn" "$tmp_hosts" "$tmp_creds" "$tmp_rules"
++
++    mv -f "$tmp_vpn" "$OMEGA_TRUSTTUNNEL_CONF"
++    mv -f "$tmp_hosts" "$OMEGA_TRUSTTUNNEL_HOSTS"
++    mv -f "$tmp_creds" "$OMEGA_TRUSTTUNNEL_CREDS"
++    mv -f "$tmp_rules" "$OMEGA_TRUSTTUNNEL_RULES"
++
++    # Валидация сгенерированных TOML через экспорт официального бинарника
++    local test_ip="${OMEGA_PRIMARY_IPV4:-127.0.0.1}"
++    local export_args=("$OMEGA_TRUSTTUNNEL_CONF" "$OMEGA_TRUSTTUNNEL_HOSTS" -c "$tt_user" -a "${test_ip}:${tt_port}" --name "Omega-TrustTunnel" --format deeplink)
++    [[ -n "$tt_crak" ]] && export_args+=(--client-random-auth-key "$tt_crak")
++
++    if ! "$OMEGA_TRUSTTUNNEL_BIN" "${export_args[@]}" >/dev/null 2>&1; then
++        log_error "trusttunnel" "Валидация конфигурации TrustTunnel через trusttunnel_endpoint не пройдена."
++        return 1
++    fi
++
++    log_success "trusttunnel" "Конфигурации TrustTunnel записаны и валидированы (${OMEGA_TRUSTTUNNEL_ETC_DIR}, порт ${tt_port}/TCP+UDP)."
++}
++
++_trusttunnel_reload_firewall() {
++    if ! nft -c -f "$OMEGA_NFT_CONF" >/dev/null 2>&1; then
++        return 1
++    fi
++    systemctl reload nftables.service 2>/dev/null || systemctl restart nftables.service || return 1
++    if systemctl is-active --quiet fail2ban.service 2>/dev/null; then
++        systemctl reload fail2ban.service 2>/dev/null || systemctl restart fail2ban.service || true
++    fi
++    return 0
++}
++
++_trusttunnel_apply_firewall() {
++    local tt_port=""
++    tt_port="$(secrets_get '.trusttunnel.port')"
++    if [[ ! "$tt_port" =~ ^[0-9]+$ ]]; then
++        log_error "trusttunnel" "Не задан порт TrustTunnel для открытия в nftables."
++        return 1
++    fi
++
++    local nft_dir="" tmp_nft="" tmp_conf="" live_chain=""
++    local rule_tcp="tcp dport ${tt_port} accept"
++    local rule_udp="udp dport ${tt_port} accept"
++
++    nft_dir="$(dirname "$OMEGA_TRUSTTUNNEL_NFT_FILE")"
++    mkdir -p "$nft_dir"
++    chmod 0750 "$nft_dir"
++    chown root:root "$nft_dir"
++
++    if [[ ! -f "${nft_dir}/00-keep.nft" ]]; then
++        printf '# Omega_Proxy — модульные таблицы nftables (AmneziaWG, Mieru, TeleMT MTProto, TrustTunnel)\n' > "${nft_dir}/00-keep.nft"
++        chmod 0640 "${nft_dir}/00-keep.nft"
++        chown root:root "${nft_dir}/00-keep.nft"
++    fi
++
++    if [[ -f "$OMEGA_NFT_CONF" ]] && ! grep -Fq 'include "/etc/nftables.d/tables/*.nft"' "$OMEGA_NFT_CONF"; then
++        tmp_conf="$(mktemp "${OMEGA_NFT_DIR}/.nftables.conf.XXXXXX")" || return 1
++        cp -a "$OMEGA_NFT_CONF" "$tmp_conf"
++        printf '\n# Модульные таблицы протоколов (AmneziaWG, Mieru, TeleMT MTProto, TrustTunnel)\ninclude "/etc/nftables.d/tables/*.nft"\n' >> "$tmp_conf"
++        chmod 0640 "$tmp_conf"
++        chown root:root "$tmp_conf"
++        if ! nft -c -f "$tmp_conf" >/dev/null 2>&1; then
++            rm -f "$tmp_conf"
++            log_error "trusttunnel" "Ошибка проверки ${OMEGA_NFT_CONF} при добавлении include tables/*.nft."
++            return 1
++        fi
++        mv -f "$tmp_conf" "$OMEGA_NFT_CONF"
++    fi
++
++    tmp_nft="$(mktemp "${nft_dir}/.60-trusttunnel.XXXXXX")" || return 1
++    {
++        printf '# Omega_Proxy — изолированные правила firewall для TrustTunnel\n'
++        printf 'table inet omega_filter {\n'
++        printf '    chain input {\n'
++        printf '        %s\n' "$rule_tcp"
++        printf '        %s\n' "$rule_udp"
++        printf '    }\n'
++        printf '}\n'
++    } > "$tmp_nft"
++    chmod 0640 "$tmp_nft"
++    chown root:root "$tmp_nft"
++    mv -f "$tmp_nft" "$OMEGA_TRUSTTUNNEL_NFT_FILE"
++
++    if ! _trusttunnel_reload_firewall; then
++        rm -f "$OMEGA_TRUSTTUNNEL_NFT_FILE"
++        log_error "trusttunnel" "Ошибка проверки/применения ${OMEGA_NFT_CONF} после добавления ${OMEGA_TRUSTTUNNEL_NFT_FILE}."
++        return 1
++    fi
++
++    live_chain="$(nft -n list chain inet omega_filter input 2>/dev/null || true)"
++    local missing=0
++    if ! grep -Fq "$rule_tcp" <<< "$live_chain"; then
++        log_error "trusttunnel" "Правило '${rule_tcp}' не обнаружено в активной цепочке inet omega_filter input."
++        missing=1
++    fi
++    if ! grep -Fq "$rule_udp" <<< "$live_chain"; then
++        log_error "trusttunnel" "Правило '${rule_udp}' не обнаружено в активной цепочке inet omega_filter input."
++        missing=1
++    fi
++    if [[ "$missing" -ne 0 ]]; then
++        rm -f "$OMEGA_TRUSTTUNNEL_NFT_FILE"
++        _trusttunnel_reload_firewall || true
++        return 1
++    fi
++
++    log_success "trusttunnel" "Порт ${tt_port}/TCP+UDP открыт в ${OMEGA_TRUSTTUNNEL_NFT_FILE} и подтверждён в активном ruleset (Fail2ban синхронизирован)."
++}
++
++_trusttunnel_install_systemd_unit() {
++    local tt_port=""
++    tt_port="$(secrets_get '.trusttunnel.port' || echo "$OMEGA_TRUSTTUNNEL_DEFAULT_PORT")"
++    local cap_lines="CapabilityBoundingSet="
++    if [[ "$tt_port" =~ ^[0-9]+$ ]] && (( tt_port < 1024 )); then
++        cap_lines=$'CapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE'
++    fi
++
++    cat > "$OMEGA_TRUSTTUNNEL_UNIT" <<EOF
++[Unit]
++Description=Omega_Proxy TrustTunnel Endpoint (HTTP/3 QUIC + HTTP/2 TLS)
++After=network-online.target nftables.service
++Wants=network-online.target
++
++[Service]
++Type=simple
++User=${OMEGA_TRUSTTUNNEL_USER}
++Group=${OMEGA_TRUSTTUNNEL_USER}
++ExecStart=${OMEGA_TRUSTTUNNEL_BIN} ${OMEGA_TRUSTTUNNEL_CONF} ${OMEGA_TRUSTTUNNEL_HOSTS}
++ExecReload=/bin/kill -HUP \$MAINPID
++Restart=on-failure
++RestartSec=3s
++LimitNOFILE=65536
++LimitCORE=0
++UMask=0027
++
++NoNewPrivileges=true
++PrivateTmp=true
++PrivateDevices=true
++ProtectSystem=strict
++ProtectHome=true
++ProtectKernelTunables=true
++ProtectKernelModules=true
++ProtectControlGroups=true
++RestrictNamespaces=true
++RestrictSUIDSGID=true
++LockPersonality=true
++ReadOnlyPaths=${OMEGA_TRUSTTUNNEL_ETC_DIR} ${OMEGA_TRUSTTUNNEL_CERT_DIR}
++${cap_lines}
++
++[Install]
++WantedBy=multi-user.target
++EOF
++    chmod 0644 "$OMEGA_TRUSTTUNNEL_UNIT"
++    chown root:root "$OMEGA_TRUSTTUNNEL_UNIT"
++    systemctl daemon-reload
++}
++
++trusttunnel_export_client_deeplink() {
++    local pub_ip="${1:-${OMEGA_PRIMARY_IPV4:-}}"
++    [[ -x "$OMEGA_TRUSTTUNNEL_BIN" && -f "$OMEGA_TRUSTTUNNEL_CONF" && -f "$OMEGA_TRUSTTUNNEL_HOSTS" ]] || return 1
++    local tt_user tt_port tt_crak tt_tls_prof
++    tt_user="$(secrets_get '.trusttunnel.user')"
++    tt_port="$(secrets_get '.trusttunnel.port')"
++    tt_crak="$(secrets_get '.trusttunnel.client_random_auth_key' || true)"
++    tt_tls_prof="$(secrets_get '.trusttunnel.tls_profile' || true)"
++    [[ -n "$tt_user" && -n "$tt_port" && -n "$pub_ip" ]] || return 1
++
++    local args=(
++        "$OMEGA_TRUSTTUNNEL_CONF" "$OMEGA_TRUSTTUNNEL_HOSTS"
++        -c "$tt_user"
++        -a "${pub_ip}:${tt_port}"
++        --name "Omega-TrustTunnel"
++        --dns-upstream "tls://1.1.1.1"
++        --dns-upstream "tls://8.8.8.8"
++        --format deeplink
++    )
++    [[ -n "$tt_crak" ]] && args+=(--client-random-auth-key "$tt_crak")
++    [[ -n "$tt_tls_prof" ]] && args+=(--tls-profile "$tt_tls_prof")
++
++    "$OMEGA_TRUSTTUNNEL_BIN" "${args[@]}" 2>/dev/null | grep -oE 'tt://\?[A-Za-z0-9_=-]+' | head -n 1
++}
++
++trusttunnel_export_client_toml() {
++    local pub_ip="${1:-${OMEGA_PRIMARY_IPV4:-}}"
++    [[ -x "$OMEGA_TRUSTTUNNEL_BIN" && -f "$OMEGA_TRUSTTUNNEL_CONF" && -f "$OMEGA_TRUSTTUNNEL_HOSTS" ]] || return 1
++    local tt_user tt_port tt_crak tt_tls_prof
++    tt_user="$(secrets_get '.trusttunnel.user')"
++    tt_port="$(secrets_get '.trusttunnel.port')"
++    tt_crak="$(secrets_get '.trusttunnel.client_random_auth_key' || true)"
++    tt_tls_prof="$(secrets_get '.trusttunnel.tls_profile' || true)"
++    [[ -n "$tt_user" && -n "$tt_port" && -n "$pub_ip" ]] || return 1
++
++    local args=(
++        "$OMEGA_TRUSTTUNNEL_CONF" "$OMEGA_TRUSTTUNNEL_HOSTS"
++        -c "$tt_user"
++        -a "${pub_ip}:${tt_port}"
++        --name "Omega-TrustTunnel"
++        --dns-upstream "tls://1.1.1.1"
++        --dns-upstream "tls://8.8.8.8"
++        --format toml
++    )
++    [[ -n "$tt_crak" ]] && args+=(--client-random-auth-key "$tt_crak")
++    [[ -n "$tt_tls_prof" ]] && args+=(--tls-profile "$tt_tls_prof")
++
++    "$OMEGA_TRUSTTUNNEL_BIN" "${args[@]}" 2>/dev/null
++}
++
++trusttunnel_install_and_configure() {
++    local keep_port=0
++    local force_bin=0
++    local arg
++    for arg in "$@"; do
++        case "$arg" in
++            --keep-port) keep_port=1 ;;
++            --force-bin) force_bin=1 ;;
++        esac
++    done
++
++    ui_header "Установка и настройка TrustTunnel (HTTP/3 QUIC + HTTP/2 TLS)"
++
++    _trusttunnel_ensure_user_and_dirs
++    secrets_ensure_trusttunnel || return 1
++
++    local tt_port=""
++    if [[ "$keep_port" -eq 1 ]]; then
++        tt_port="$(_trusttunnel_choose_port 0)" || return 1
++    else
++        tt_port="$(_trusttunnel_choose_port 0)" || return 1
++    fi
++    secrets_update_jq '.trusttunnel.port = ($p | tonumber)' --arg p "$tt_port"
++
++    if ! trusttunnel_install_binary "$force_bin"; then
++        return 1
++    fi
++
++    tx_begin "install-trusttunnel" || return 1
++
++    if ! _trusttunnel_resolve_domain_and_sync_certs; then
++        tx_rollback "Не удалось настроить домен или синхронизировать TLS-сертификаты для TrustTunnel"
++        return 1
++    fi
++
++    if ! _trusttunnel_render_configs; then
++        tx_rollback "Не удалось сгенерировать и проверить конфигурацию TrustTunnel"
++        return 1
++    fi
++
++    if ! _trusttunnel_apply_firewall; then
++        tx_rollback "Не удалось применить изолированные правила nftables для TrustTunnel"
++        return 1
++    fi
++
++    _trusttunnel_install_systemd_unit
++    systemctl enable trusttunnel.service >/dev/null 2>&1 || true
++
++    if ! systemctl restart trusttunnel.service; then
++        tx_rollback "Не удалось запустить службу trusttunnel.service"
++        return 1
++    fi
++
++    local tries=0 ready=0
++    while (( tries < 15 )); do
++        if systemctl is-active --quiet trusttunnel.service \
++            && tx_verify_tcp_port "$tt_port" \
++            && tx_verify_udp_port "$tt_port"; then
++            ready=1
++            break
++        fi
++        sleep 1
++        tries=$((tries + 1))
++    done
++
++    if [[ "$ready" -ne 1 ]]; then
++        tx_rollback "Health-check trusttunnel.service или портов ${tt_port}/TCP+UDP не пройден"
++        return 1
++    fi
++
++    tx_commit
++    local tt_host=""
++    tt_host="$(secrets_get '.trusttunnel.hostname')"
++    state_update_jq '.proxy.components.trusttunnel = "installed" | .components.trusttunnel.port = ($p | tonumber) | .components.trusttunnel.hostname = $h' \
++        --arg p "$tt_port" --arg h "$tt_host"
++
++    log_success "trusttunnel" "TrustTunnel установлен, запущен и проверен (SNI: ${tt_host}, порт: ${tt_port}/TCP+UDP)."
++}
++
++trusttunnel_start() {
++    if [[ ! -f "$OMEGA_TRUSTTUNNEL_UNIT" ]]; then
++        log_warning "trusttunnel" "TrustTunnel не установлен."
++        return 1
++    fi
++    systemctl start trusttunnel.service
++    log_success "trusttunnel" "Служба trusttunnel.service запущена."
++}
++
++trusttunnel_stop() {
++    if [[ ! -f "$OMEGA_TRUSTTUNNEL_UNIT" ]]; then
++        log_warning "trusttunnel" "TrustTunnel не установлен."
++        return 1
++    fi
++    systemctl stop trusttunnel.service
++    log_info "trusttunnel" "Служба trusttunnel.service остановлена."
++}
++
++trusttunnel_restart() {
++    if [[ ! -f "$OMEGA_TRUSTTUNNEL_UNIT" ]]; then
++        log_warning "trusttunnel" "TrustTunnel не установлен."
++        return 1
++    fi
++    systemctl restart trusttunnel.service
++    if systemctl is-active --quiet trusttunnel.service; then
++        log_success "trusttunnel" "Служба trusttunnel.service перезапущена."
++    else
++        log_error "trusttunnel" "Служба trusttunnel.service не запустилась после перезапуска."
++        return 1
++    fi
++}
++
++trusttunnel_status() {
++    ui_header "Состояние TrustTunnel"
++    local installed="нет"
++    [[ -x "$OMEGA_TRUSTTUNNEL_BIN" && -f "$OMEGA_TRUSTTUNNEL_UNIT" ]] && installed="да"
++    printf '  Установлен:      %s\n' "$installed"
++    if [[ "$installed" != "да" ]]; then
++        return 0
++    fi
++
++    local ver st tt_port tt_host tt_crak cert_end=""
++    ver="$("$OMEGA_TRUSTTUNNEL_BIN" --version 2>/dev/null | head -n 1 || echo "unknown")"
++    st="$(systemctl is-active trusttunnel.service 2>/dev/null || echo "inactive")"
++    tt_port="$(secrets_get '.trusttunnel.port' || echo "-")"
++    tt_host="$(secrets_get '.trusttunnel.hostname' || echo "-")"
++    tt_crak="$(secrets_get '.trusttunnel.client_random_auth_key' || true)"
++
++    if [[ -f "${OMEGA_TRUSTTUNNEL_CERT_DIR}/fullchain.pem" ]]; then
++        cert_end="$(openssl x509 -enddate -noout -in "${OMEGA_TRUSTTUNNEL_CERT_DIR}/fullchain.pem" 2>/dev/null | cut -d= -f2- || echo "н/д")"
++    fi
++
++    printf '  Версия:          %s\n' "$ver"
++    printf '  Служба:          %s\n' "$st"
++    printf '  SNI / Домен:     %s\n' "$tt_host"
++    printf '  Порт:            %s (TCP HTTP/2 + UDP HTTP/3 QUIC)\n' "$tt_port"
++    printf '  TLS Auth Key:    %s\n' "$( [[ -n "$tt_crak" ]] && echo "включён (client_random_auth_key)" || echo "выключен (макс. совместимость)" )"
++    printf '  Сертификат до:   %s\n' "${cert_end:-н/д}"
++
++    if [[ "$tt_port" =~ ^[0-9]+$ ]]; then
++        printf '  TCP %s:        %s\n' "$tt_port" "$(tx_verify_tcp_port "$tt_port" && echo "LISTENING" || echo "CLOSED")"
++        printf '  UDP %s:        %s\n' "$tt_port" "$(tx_verify_udp_port "$tt_port" && echo "LISTENING" || echo "CLOSED")"
++    fi
++
++    printf '\n  Правила nftables (60-trusttunnel.nft):\n'
++    if [[ -f "$OMEGA_TRUSTTUNNEL_NFT_FILE" ]]; then
++        nft -n list chain inet omega_filter input 2>/dev/null | grep -E "dport ${tt_port} " | sed 's/^/    /' || printf '    (правила не найдены в активной цепочке)\n'
++    else
++        printf '    (файл правил отсутствует)\n'
++    fi
++}
++
++trusttunnel_update() {
++    if [[ ! -f "$OMEGA_TRUSTTUNNEL_UNIT" || ! -f "$OMEGA_TRUSTTUNNEL_CONF" ]]; then
++        log_warning "trusttunnel" "TrustTunnel не установлен — сначала выполните установку."
++        return 1
++    fi
++
++    local tt_port=""
++    tt_port="$(secrets_get '.trusttunnel.port')"
++    local bak_bin=""
++    bak_bin="$(mktemp /tmp/omega-tt-bin-bak.XXXXXX)" || return 1
++    [[ -x "$OMEGA_TRUSTTUNNEL_BIN" ]] && cp -a "$OMEGA_TRUSTTUNNEL_BIN" "$bak_bin"
++
++    tx_begin "update-trusttunnel" || { rm -f "$bak_bin"; return 1; }
++
++    if ! trusttunnel_install_binary 1; then
++        [[ -s "$bak_bin" ]] && install -m 0755 -o root -g root "$bak_bin" "$OMEGA_TRUSTTUNNEL_BIN"
++        rm -f "$bak_bin"
++        tx_rollback "Не удалось загрузить или проверить обновление бинарника TrustTunnel"
++        return 1
++    fi
++
++    if ! systemctl restart trusttunnel.service || ! tx_verify_tcp_port "$tt_port" || ! tx_verify_udp_port "$tt_port"; then
++        [[ -s "$bak_bin" ]] && install -m 0755 -o root -g root "$bak_bin" "$OMEGA_TRUSTTUNNEL_BIN"
++        rm -f "$bak_bin"
++        systemctl restart trusttunnel.service 2>/dev/null || true
++        tx_rollback "Служба TrustTunnel не прошла проверку после обновления — выполнен откат"
++        return 1
++    fi
++
++    rm -f "$bak_bin"
++    tx_commit
++    if declare -F portal_install_and_configure >/dev/null 2>&1; then
++        portal_install_and_configure || true
++    fi
++    log_success "trusttunnel" "TrustTunnel успешно обновлён с сохранением конфигураций и секретов."
++}
++
++trusttunnel_rotate_credentials() {
++    if [[ ! -f "$OMEGA_TRUSTTUNNEL_UNIT" ]]; then
++        log_warning "trusttunnel" "TrustTunnel не установлен."
++        return 1
++    fi
++    tx_begin "rotate-trusttunnel" || return 1
++    secrets_ensure_trusttunnel --rotate || { tx_rollback "Ошибка ротации секретов TrustTunnel"; return 1; }
++    if ! _trusttunnel_render_configs; then
++        tx_rollback "Не удалось перегенерировать конфиги TrustTunnel после ротации"
++        return 1
++    fi
++    if ! systemctl reload trusttunnel.service 2>/dev/null && ! systemctl restart trusttunnel.service; then
++        tx_rollback "Не удалось перезагрузить trusttunnel.service после ротации"
++        return 1
++    fi
++    tx_commit
++    if declare -F portal_install_and_configure >/dev/null 2>&1; then
++        portal_install_and_configure || true
++    fi
++    log_success "trusttunnel" "Учётные данные TrustTunnel обновлены и синхронизированы с порталом и подпиской Karing."
++}
++
++_trusttunnel_change_port() {
++    if [[ ! -f "$OMEGA_TRUSTTUNNEL_UNIT" ]]; then
++        log_warning "trusttunnel" "TrustTunnel не установлен."
++        return 1
++    fi
++    local new_port=""
++    new_port="$(_trusttunnel_choose_port 1)" || return 1
++
++    tx_begin "reconfigure-trusttunnel-port" || return 1
++    secrets_update_jq '.trusttunnel.port = ($p | tonumber)' --arg p "$new_port"
++    if ! _trusttunnel_render_configs || ! _trusttunnel_apply_firewall; then
++        tx_rollback "Не удалось применить новый порт ${new_port} для TrustTunnel"
++        return 1
++    fi
++    _trusttunnel_install_systemd_unit
++    if ! systemctl restart trusttunnel.service || ! tx_verify_tcp_port "$new_port" || ! tx_verify_udp_port "$new_port"; then
++        tx_rollback "Служба TrustTunnel не поднялась на порту ${new_port}/TCP+UDP"
++        return 1
++    fi
++    tx_commit
++    state_update_jq '.components.trusttunnel.port = ($p | tonumber)' --arg p "$new_port"
++    if declare -F portal_install_and_configure >/dev/null 2>&1; then
++        portal_install_and_configure || true
++    fi
++    log_success "trusttunnel" "Порт TrustTunnel изменён на ${new_port}/TCP+UDP и синхронизирован с порталом."
++}
++
++_trusttunnel_toggle_crak() {
++    if [[ ! -f "$OMEGA_TRUSTTUNNEL_UNIT" ]]; then
++        log_warning "trusttunnel" "TrustTunnel не установлен."
++        return 1
++    fi
++    local cur=""
++    cur="$(secrets_get '.trusttunnel.client_random_auth_key' || true)"
++    tx_begin "toggle-trusttunnel-crak" || return 1
++    if [[ -n "$cur" ]]; then
++        secrets_update_jq '.trusttunnel.client_random_auth_key = ""'
++        log_info "trusttunnel" "Отключение TLS client_random_auth_key (режим максимальной совместимости с Karing/Shadowrocket)..."
++    else
++        local key=""
++        key="$(secrets_gen_hex 16 | tr '[:upper:]' '[:lower:]')"
++        secrets_update_jq '.trusttunnel.client_random_auth_key = $k' --arg k "$key"
++        log_info "trusttunnel" "Включение TLS client_random_auth_key (v1.3.1 HKDF-SHA256 + AES-128)..."
++    fi
++
++    if ! _trusttunnel_render_configs; then
++        tx_rollback "Не удалось обновить rules.toml для TrustTunnel"
++        return 1
++    fi
++    if ! systemctl reload trusttunnel.service 2>/dev/null && ! systemctl restart trusttunnel.service; then
++        tx_rollback "Не удалось перезагрузить trusttunnel.service"
++        return 1
++    fi
++    tx_commit
++    if declare -F portal_install_and_configure >/dev/null 2>&1; then
++        portal_install_and_configure || true
++    fi
++    log_success "trusttunnel" "Режим client_random_auth_key обновлён и синхронизирован с порталом."
++}
++
++trusttunnel_uninstall() {
++    if [[ ! -f "$OMEGA_TRUSTTUNNEL_UNIT" && ! -d "$OMEGA_TRUSTTUNNEL_ETC_DIR" && ! -d "$OMEGA_TRUSTTUNNEL_OPT_DIR" ]]; then
++        log_info "trusttunnel" "TrustTunnel не установлен на сервере."
++        return 0
++    fi
++
++    if ! ui_confirm "Полностью удалить TrustTunnel (служба, бинарник, конфиги, правила nftables)? Остальные сервисы не пострадают." "N"; then
++        return 0
++    fi
++
++    tx_begin "uninstall-trusttunnel" || return 1
++
++    systemctl disable --now trusttunnel.service >/dev/null 2>&1 || true
++    rm -f "$OMEGA_TRUSTTUNNEL_UNIT"
++    systemctl daemon-reload
++
++    rm -f "$OMEGA_TRUSTTUNNEL_NFT_FILE"
++    if ! _trusttunnel_reload_firewall; then
++        tx_rollback "Ошибка обновления nftables после удаления правил TrustTunnel"
++        return 1
++    fi
++
++    rm -rf "$OMEGA_TRUSTTUNNEL_OPT_DIR" "$OMEGA_TRUSTTUNNEL_ETC_DIR" "$OMEGA_TRUSTTUNNEL_VAR_DIR"
++
++    _trusttunnel_set_config_enabled false ""
++    state_update_jq '.proxy.components.trusttunnel = "disabled" | del(.components.trusttunnel)'
++
++    tx_commit
++    if declare -F portal_install_and_configure >/dev/null 2>&1; then
++        portal_install_and_configure || true
++    fi
++    log_success "trusttunnel" "TrustTunnel полностью удалён; остальные компоненты Omega_Proxy не затронуты."
++}
++
++trusttunnel_menu_run() {
++    local ch
++    while true; do
++        local st_label="не установлен"
++        if [[ -f "$OMEGA_TRUSTTUNNEL_UNIT" ]]; then
++            st_label="$(systemctl is-active trusttunnel.service 2>/dev/null || echo "inactive")"
++        fi
++
++        ui_header "Управление TrustTunnel (HTTP/3 QUIC + HTTP/2 TLS) [${st_label}]"
++        printf '  1. Установка / первичная настройка TrustTunnel\n'
++        printf '  2. Просмотр состояния (служба, порты, сертификат, nftables)\n'
++        printf '  3. Запустить службу\n'
++        printf '  4. Остановить службу\n'
++        printf '  5. Перезапустить службу\n'
++        printf '  6. Обновить бинарник до последнего релиза (с сохранением конфигов)\n'
++        printf '  7. Ротация учётных данных TrustTunnel\n'
++        printf '  8. Изменить порт TrustTunnel (TCP+UDP)\n'
++        printf '  9. Включить / отключить TLS client_random_auth_key\n'
++        printf '  10. Переустановить TrustTunnel\n'
++        printf '  11. Полностью удалить TrustTunnel\n'
++        printf '  0. Назад\n'
++        ui_line
++        printf '%bВыберите действие [0-11]: %b' "$UI_BOLD" "$UI_RESET"
++        IFS= read -r ch || return 0
++
++        case "$ch" in
++            1)
++                if [[ -f "$OMEGA_TRUSTTUNNEL_UNIT" ]] && systemctl is-active --quiet trusttunnel.service 2>/dev/null; then
++                    log_warning "trusttunnel" "TrustTunnel уже установлен и активен. Для переустановки используйте пункт 10."
++                else
++                    if trusttunnel_install_and_configure && declare -F portal_install_and_configure >/dev/null 2>&1; then
++                        portal_install_and_configure
++                    fi
++                fi
++                ui_pause
++                ;;
++            2) trusttunnel_status; ui_pause ;;
++            3) trusttunnel_start; ui_pause ;;
++            4) trusttunnel_stop; ui_pause ;;
++            5) trusttunnel_restart; ui_pause ;;
++            6) trusttunnel_update; ui_pause ;;
++            7) trusttunnel_rotate_credentials; ui_pause ;;
++            8) _trusttunnel_change_port; ui_pause ;;
++            9) _trusttunnel_toggle_crak; ui_pause ;;
++            10)
++                if ui_confirm "Переустановить TrustTunnel (перезагрузить бинарник и пересобрать конфиги)?" "Y"; then
++                    if trusttunnel_install_and_configure --force-bin && declare -F portal_install_and_configure >/dev/null 2>&1; then
++                        portal_install_and_configure
++                    fi
++                fi
++                ui_pause
++                ;;
++            11) trusttunnel_uninstall; ui_pause ;;
++            0) return 0 ;;
++            *) log_warning "trusttunnel" "Некорректный выбор. Введите число от 0 до 11." ;;
++        esac
++    done
++}
+--- /dev/null
++++ b/docs/TRUSTTUNNEL.md
+@@ -0,0 +1,37 @@
++# Техническое руководство по TrustTunnel
++
++[Назад к README (RU)](../README.md) | [Back to README (EN)](../README.en.md)
++
++## Обзор
++
++Модуль `modules/trusttunnel.sh` разворачивает и управляет официальным сервером **TrustTunnel** (`TrustTunnel/TrustTunnel`, `trusttunnel_endpoint` на Rust) как изолированным компонентом `Omega_Proxy`.
++
++## Архитектура и ключевые параметры
++
++- **Бинарник и пользователь:** `/opt/trusttunnel/bin/trusttunnel_endpoint`, системный пользователь `trusttunnel` (без login shell).
++- **Служба:** `trusttunnel.service` с ограничениями systemd (`ProtectSystem=strict`, `NoNewPrivileges=true`, `ReadOnlyPaths`) и перезагрузкой без разрыва процесса через `SIGHUP` (`ExecReload`).
++- **Порт и транспорты:** один выделенный внешний порт (по умолчанию `10443`, настраиваемый в `1024–65535`) одновременно для **TCP (HTTP/2 TLS 1.2+)** и **UDP (HTTP/3 QUIC)** с автоматическим fallback на HTTP/2 при блокировке UDP.
++- **Firewall:** изолированный файл `/etc/nftables.d/tables/60-trusttunnel.nft` (подключается через `include "/etc/nftables.d/tables/*.nft"`).
++- **TLS и домены (Вариант A):**
++  - В режиме ACME DNS-01 Wildcard (`lego`): отдельный нейтральный поддомен `domains.roles.trusttunnel` и изолированная копия wildcard-сертификата в `/var/lib/trusttunnel/cert/` с автопродлением через `omega-acme-renew.timer` + `SIGHUP`.
++  - В режиме ACME HTTP-01: автоматический fallback на сертификат и домен `hysteria` без изменения `Caddyfile`.
++- **Egress и безопасность:** прямой IPv4-выход (`direct = {}`), `ipv6_available = false`, `allow_private_network_connections = false`, статус `404` при ошибке авторизации. Опциональная защита `client_random_auth_key` переключается в меню.
++- **Подлинность релиза:** загрузка исключительно из официальных стабильных релизов `TrustTunnel/TrustTunnel` с обязательной проверкой SHA-256.
++
++## Клиентские конфигурации и подписка Karing
++
++- Официальный deep-link `tt://?...` (генерируется штатным бинарником `trusttunnel_endpoint --format deeplink --name Omega-TrustTunnel`) публикуется:
++  - в разделе **TrustTunnel** веб-портала (с кнопкой копирования и QR-кодом);
++  - внутри Base64-подписки **Karing** (`/sub/<token>`).
++- Полный клиентский конфиг `trusttunnel_client.toml` доступен на портале для копирования и скачивания (`/download/trusttunnel_client.toml`).
++- Поддерживаемые клиенты: официальные TrustTunnel Flutter Client (Android, iOS, macOS) и TrustTunnel CLI (Linux, Windows, macOS), Karing, Shadowrocket, FreeTunnel.
++
++## Управление и диагностика
++
++- Меню управления: **Пункт 3 → 10** (`установка`, `статус`, `старт/стоп/рестарт`, `обновление`, `ротация`, `смена порта`, `переключение client_random_auth_key`, `переустановка`, `удаление`).
++- Быстрая проверка на VPS:
++```bash
++sudo systemctl status trusttunnel.service --no-pager
++sudo ss -tulnp | grep trusttunnel_end
++sudo nft -n list chain inet omega_filter input
++```
