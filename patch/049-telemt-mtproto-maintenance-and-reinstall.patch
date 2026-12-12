@@ -1,0 +1,222 @@
+--- a/modules/maintenance.sh
++++ b/modules/maintenance.sh
+@@ -65,6 +65,7 @@
+     protocols_is_enabled amneziawg && svcs+=(awg-quick@awg0.service)
+     protocols_is_enabled telemt && svcs+=(telemt.service tproxy-server.service)
+     protocols_is_enabled mieru && svcs+=(mita.service)
++    protocols_is_enabled telemt_mtproto && svcs+=(telemt-mtproto.service)
+     svcs+=(omega-portal.service nftables.service fail2ban.service)
+     local svc st
+     for svc in "${svcs[@]}"; do
+@@ -299,9 +300,10 @@
+         printf '  6. TeleMT (секрет, base_path, внутренний SOCKS5 Xray)\n'
+         printf '  7. Mieru (логин и пароль Mieru)\n'
+         printf '  8. Полная ротация ВСЕХ протоколов и токена портала\n'
++        printf '  9. TeleMT MTProto (секрет ee, порт сохраняется)\n'
+         printf '  0. Назад\n'
+         ui_line
+-        printf '%bВыберите раздел [0-8]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите раздел [0-9]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r r_choice || return 0
+ 
+         case "$r_choice" in
+@@ -394,18 +396,30 @@
+                     fi
+                     protocols_is_enabled telemt && { secrets_ensure_telemt --rotate || return 1; }
+                     protocols_is_enabled mieru && { secrets_ensure_mieru --rotate || return 1; }
++                    protocols_is_enabled telemt_mtproto && { secrets_ensure_telemt_mtproto --rotate || return 1; }
+                     secrets_ensure_portal "$cur_u" "$cur_p" --rotate || return 1
+-                    if _maint_apply_rotated_stack 1 1 1 1                         && { ! protocols_is_enabled mieru || { mieru_install_and_configure && portal_install_and_configure; }; }; then
++                    if _maint_apply_rotated_stack 1 1 1 1 \
++                        && { ! protocols_is_enabled mieru || mieru_install_and_configure; } \
++                        && { ! protocols_is_enabled telemt_mtproto || telemt_mtproto_install_and_configure; } \
++                        && { { ! protocols_is_enabled mieru && ! protocols_is_enabled telemt_mtproto; } || portal_install_and_configure; }; then
+                         log_success "maintenance" "Полная ротация установленных протоколов и токена портала завершена (логин/пароль портала сохранены)."
+                     fi
+                 fi
+                 ui_pause
+                 ;;
++            9)
++                if ! protocols_is_enabled telemt_mtproto && [[ ! -f "$OMEGA_TELEMT_MTPROTO_CONF" ]]; then
++                    log_warning "maintenance" "TeleMT MTProto не установлен на этом сервере."
++                elif ui_confirm "Ротировать секрет ee TeleMT MTProto (порт сохранится)?" "N"; then
++                    telemt_mtproto_rotate_secret
++                fi
++                ui_pause
++                ;;
+             0)
+                 return 0
+                 ;;
+             *)
+-                log_warning "maintenance" "Введите число от 0 до 8."
++                log_warning "maintenance" "Введите число от 0 до 9."
+                 ;;
+         esac
+     done
+@@ -504,9 +518,10 @@
+         printf '  4. Пересобрать Caddy + NaiveProxy (xcaddy + Go)\n'
+         printf '  5. Обновить бинарник Mieru (mita, SHA-256)\n'
+         printf '  6. Обновить ВСЁ последовательно\n'
++        printf '  7. Обновить бинарник TeleMT MTProto (SHA-256, независимо от Web Proxy)\n'
+         printf '  0. Назад\n'
+         ui_line
+-        printf '%bВыберите пункт [0-6]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите пункт [0-7]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r u_choice || return 0
+ 
+         case "$u_choice" in
+@@ -531,12 +546,25 @@
+                 ;;
+             6)
+                 if ui_confirm "Выполнить последовательное обновление всех установленных компонентов?" "N"; then
+-                    _maint_update_geodata                         && _maint_update_xray                         && { ! protocols_is_enabled telemt || _maint_update_telemt; }                         && { ! protocols_is_enabled mieru || mieru_update_binary; }                         && _maint_update_caddy
++                    _maint_update_geodata \
++                        && _maint_update_xray \
++                        && { ! protocols_is_enabled telemt || _maint_update_telemt; } \
++                        && { ! protocols_is_enabled mieru || mieru_update_binary; } \
++                        && { ! protocols_is_enabled telemt_mtproto || telemt_mtproto_update_binary; } \
++                        && _maint_update_caddy
++                fi
++                ui_pause
++                ;;
++            7)
++                if ! protocols_is_enabled telemt_mtproto && [[ ! -x "$OMEGA_TELEMT_MTPROTO_BIN" ]]; then
++                    log_warning "maintenance" "TeleMT MTProto не установлен на этом сервере."
++                else
++                    ui_confirm "Обновить изолированный бинарник TeleMT MTProto?" "Y" && telemt_mtproto_update_binary
+                 fi
+                 ui_pause
+                 ;;
+             0) return 0 ;;
+-            *) log_warning "maintenance" "Введите число от 0 до 6." ;;
++            *) log_warning "maintenance" "Введите число от 0 до 7." ;;
+         esac
+     done
+ }
+@@ -660,6 +688,15 @@
+     else
+         printf '  Mieru:              [отключён]\n'
+     fi
++    if protocols_is_enabled telemt_mtproto; then
++        local mt_p mt_sni
++        mt_p="$(secrets_get '.telemt_mtproto.port')"
++        mt_sni="$(jq -r '.domains.roles.telemt // "-"' "$OMEGA_CONFIG_FILE" 2>/dev/null || echo "-")"
++        [[ "$mt_p" == "null" ]] && mt_p="-"
++        printf '  TeleMT MTProto:     порт %s/TCP (Fake-TLS ee, SNI: %s)\n' "$mt_p" "$mt_sni"
++    else
++        printf '  TeleMT MTProto:     [отключён]\n'
++    fi
+     ui_line
+     if [[ -n "$sub_tok" && "$portal_d" != "-" ]]; then
+         printf '  HAPP JSON URL:      https://%s/sub/happ/%s\n' "$portal_d" "$sub_tok"
+@@ -686,9 +723,10 @@
+         printf '  6. Резервные копии (age) и откат конфигурации\n'
+         printf '  7. Сводка доступов, доменов и URL подписок\n'
+         printf '  8. Управление Mieru (установка, служба, обновление, удаление)\n'
++        printf '  9. Управление TeleMT MTProto (установка, служба, обновление, удаление)\n'
+         printf '  0. Вернуться в главное меню\n'
+         ui_line
+-        printf '%bВыберите раздел [0-8]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите раздел [0-9]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r m_choice || return 0
+ 
+         case "$m_choice" in
+@@ -700,8 +738,9 @@
+             6) _maint_backups_menu ;;
+             7) _maint_show_access_summary; ui_pause ;;
+             8) mieru_menu_run ;;
++            9) telemt_mtproto_menu_run ;;
+             0) return 0 ;;
+-            *) log_warning "maintenance" "Некорректный выбор. Введите число от 0 до 8." ;;
++            *) log_warning "maintenance" "Некорректный выбор. Введите число от 0 до 9." ;;
+         esac
+     done
+ }
+--- a/modules/reinstall.sh
++++ b/modules/reinstall.sh
+@@ -89,6 +89,14 @@
+     else
+         state_update_jq '.proxy.components.mieru = "disabled"'
+     fi
++    if protocols_is_enabled telemt_mtproto; then
++        if ! telemt_mtproto_install_and_configure; then
++            _reinstall_offer_rollback "$bak_id" "TeleMT MTProto"
++            return 1
++        fi
++    else
++        state_update_jq '.proxy.components.telemt_mtproto = "disabled"'
++    fi
+     if ! decoys_install_and_configure "$force_theme"; then
+         _reinstall_offer_rollback "$bak_id" "Единое оформление сайтов (Decoys)"
+         return 1
+@@ -303,9 +311,10 @@
+         printf '  5. Единое оформление сайтов (6 доменов, новая тематика)\n'
+         printf '  6. Портал авторизации и конфигов (omega-portal + Fail2ban)\n'
+         printf '  7. Mieru (TCP/UDP, DIRECT или Xray SOCKS5)\n'
++        printf '  8. TeleMT MTProto (Fake-TLS ee + Self-SNI-Steal)\n'
+         printf '  0. Назад\n'
+         ui_line
+-        printf '%bВыберите компонент [0-7]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите компонент [0-8]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r c_choice || return 0
+ 
+         case "$c_choice" in
+@@ -405,11 +414,19 @@
+                 fi
+                 ui_pause
+                 ;;
++            8)
++                if ! protocols_is_enabled telemt_mtproto && [[ ! -x "$OMEGA_TELEMT_MTPROTO_BIN" ]]; then
++                    log_warning "reinstall" "TeleMT MTProto не установлен на этом сервере. Установить его можно через Пункт 3 -> 9 -> 1."
++                elif ui_confirm "Переустановить TeleMT MTProto (без влияния на TeleMT Web Proxy)?" "Y"; then
++                    telemt_mtproto_reinstall
++                fi
++                ui_pause
++                ;;
+             0)
+                 return 0
+                 ;;
+             *)
+-                log_warning "reinstall" "Введите число от 0 до 7."
++                log_warning "reinstall" "Введите число от 0 до 8."
+                 ;;
+         esac
+     done
+--- a/modules/migrate.sh
++++ b/modules/migrate.sh
+@@ -45,6 +45,9 @@
+     if protocols_is_enabled mieru && systemctl is-enabled --quiet mita.service 2>/dev/null; then
+         systemctl restart mita.service 2>/dev/null || log_warning "migrate" "Не удалось перезапустить mita.service."
+     fi
++    if protocols_is_enabled telemt_mtproto && systemctl is-enabled --quiet telemt-mtproto.service 2>/dev/null; then
++        systemctl restart telemt-mtproto.service 2>/dev/null || log_warning "migrate" "Не удалось перезапустить telemt-mtproto.service."
++    fi
+ }
+ 
+ _migrate_offer_rollback() {
+@@ -284,6 +287,12 @@
+             return 1
+         fi
+     fi
++    if protocols_is_enabled telemt_mtproto; then
++        if ! telemt_mtproto_install_and_configure; then
++            _migrate_offer_rollback "$bak_id" "TeleMT MTProto (Self-SNI-Steal)"
++            return 1
++        fi
++    fi
+     if ! decoys_install_and_configure 1; then
+         _migrate_offer_rollback "$bak_id" "Публикация сайтов на новых доменах"
+         return 1
+@@ -377,6 +386,12 @@
+             return 1
+         fi
+     fi
++    if protocols_is_enabled telemt_mtproto; then
++        if ! telemt_mtproto_install_and_configure; then
++            _migrate_offer_rollback "$bak_id" "TeleMT MTProto (Self-SNI-Steal)"
++            return 1
++        fi
++    fi
+     if ! decoys_install_and_configure 1; then
+         _migrate_offer_rollback "$bak_id" "Публикация сайтов на новых доменах"
+         return 1

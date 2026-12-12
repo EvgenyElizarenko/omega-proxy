@@ -1,0 +1,113 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -48,7 +48,7 @@
+ readonly OMEGA_MIERU_BIN="/usr/local/bin/mita"
+ readonly OMEGA_MIERU_ETC_DIR="/etc/mita"
+ readonly OMEGA_MIERU_SOCK="/run/mita/mita.sock"
+-readonly OMEGA_MIERU_NFT_FILE="/etc/nftables.d/40-mieru.nft"
++readonly OMEGA_MIERU_NFT_FILE="/etc/nftables.d/tables/40-mieru.nft"
+ readonly OMEGA_MIERU_UNIT="/etc/systemd/system/mita.service"
+ readonly OMEGA_MIERU_USER="mita"
+ readonly OMEGA_PORTAL_USER="omega-portal"
+--- a/modules/mieru.sh
++++ b/modules/mieru.sh
+@@ -4,7 +4,7 @@
+ : "${OMEGA_MIERU_BIN:=/usr/local/bin/mita}"
+ : "${OMEGA_MIERU_ETC_DIR:=/etc/mita}"
+ : "${OMEGA_MIERU_SOCK:=/run/mita/mita.sock}"
+-: "${OMEGA_MIERU_NFT_FILE:=/etc/nftables.d/40-mieru.nft}"
++: "${OMEGA_MIERU_NFT_FILE:=/etc/nftables.d/tables/40-mieru.nft}"
+ : "${OMEGA_MIERU_UNIT:=/etc/systemd/system/mita.service}"
+ : "${OMEGA_MIERU_USER:=mita}"
+ 
+@@ -418,15 +418,25 @@
+         return 1
+     fi
+ 
+-    mkdir -p "$OMEGA_NFT_DIR"
+-    local tmp_nft
+-    tmp_nft="$(mktemp "${OMEGA_NFT_DIR}/.40-mieru.XXXXXX")"
++    local nft_dir tmp_nft live_chain r missing=0
++    nft_dir="$(dirname "$OMEGA_MIERU_NFT_FILE")"
++    mkdir -p "$nft_dir"
++
++    # Удаляем устаревший путь, если остался от предыдущей ревизии
++    if [[ "$OMEGA_MIERU_NFT_FILE" != "${OMEGA_NFT_DIR}/40-mieru.nft" && -f "${OMEGA_NFT_DIR}/40-mieru.nft" ]]; then
++        rm -f "${OMEGA_NFT_DIR}/40-mieru.nft"
++    fi
++
++    tmp_nft="$(mktemp "${nft_dir}/.40-mieru.XXXXXX")"
+     {
+         printf '# Omega_Proxy — изолированные правила firewall для Mieru\n'
+-        local r
++        printf 'table inet omega_filter {\n'
++        printf '    chain input {\n'
+         for r in "${rules[@]}"; do
+-            printf '%s\n' "$r"
++            printf '        %s\n' "$r"
+         done
++        printf '    }\n'
++        printf '}\n'
+     } > "$tmp_nft"
+     chmod 0640 "$tmp_nft"
+     chown root:root "$tmp_nft"
+@@ -437,7 +447,21 @@
+         log_error "mieru" "Ошибка проверки/применения ${OMEGA_NFT_CONF} после добавления ${OMEGA_MIERU_NFT_FILE}."
+         return 1
+     fi
+-    log_success "mieru" "Порты Mieru открыты в ${OMEGA_MIERU_NFT_FILE} (Fail2ban синхронизирован)."
++
++    live_chain="$(nft -n list chain inet omega_filter input 2>/dev/null || true)"
++    for r in "${rules[@]}"; do
++        if ! grep -Fq "$r" <<< "$live_chain"; then
++            log_error "mieru" "Правило '${r}' не обнаружено в активной цепочке inet omega_filter input."
++            missing=1
++        fi
++    done
++    if [[ "$missing" -ne 0 ]]; then
++        rm -f "$OMEGA_MIERU_NFT_FILE"
++        _mieru_reload_firewall || true
++        return 1
++    fi
++
++    log_success "mieru" "Порты Mieru открыты в ${OMEGA_MIERU_NFT_FILE} и подтверждены в активном ruleset (Fail2ban синхронизирован)."
+ }
+ 
+ _mieru_install_systemd_unit() {
+@@ -777,7 +801,7 @@
+     ui_print_plan "Полное изолированное удаление Mieru" \
+         "Создание контрольной резервной копии (age + SHA-256)" \
+         "Остановка и отключение только службы mita.service" \
+-        "Удаление /usr/local/bin/mita, /etc/mita и /etc/nftables.d/40-mieru.nft (с синхронизацией Fail2ban)" \
++        "Удаление /usr/local/bin/mita, /etc/mita и /etc/nftables.d/tables/40-mieru.nft (с синхронизацией Fail2ban)" \
+         "Очистка секции .mieru в secrets.json, флага .protocols.mieru в config.json и синхронизация портала"
+ 
+     if ! ui_confirm "Удалить Mieru с сервера (остальные службы не затрагиваются)?" "N"; then
+@@ -792,6 +816,7 @@
+     systemctl daemon-reload
+ 
+     rm -rf "$OMEGA_MIERU_ETC_DIR"
++    rm -f "${OMEGA_NFT_DIR}/40-mieru.nft" 2>/dev/null || true
+     if [[ -f "$OMEGA_MIERU_NFT_FILE" ]]; then
+         rm -f "$OMEGA_MIERU_NFT_FILE"
+         _mieru_reload_firewall || log_warning "mieru" "Не удалось перезагрузить nftables после удаления ${OMEGA_MIERU_NFT_FILE}."
+--- a/docs/MIERU.md
++++ b/docs/MIERU.md
+@@ -8,7 +8,7 @@
+ - **Системный пользователь:** `mita` (без shell).
+ - **Конфигурация:** бинарный файл состояния `/etc/mita/server.conf.pb` (права каталога `0770 root:mita`); JSON-конфиг формируется только во временном staging-каталоге транзакции и применяется командой `mita replace config` после остановки прокси.
+ - **Служба:** изолированный юнит `/etc/systemd/system/mita.service` (`RuntimeDirectory=mita`, управляющий сокет `/run/mita/mita.sock`, `ProtectSystem=full`, `ReadWritePaths=/etc/mita`, автозапуск после `network-online.target` и `time-sync.target`).
+-- **Firewall:** отдельный файл `/etc/nftables.d/40-mieru.nft` с проверкой `nft -c -f /etc/nftables.conf` и синхронизацией `fail2ban.service`. Правила других служб (`10-ssh.nft`, `20-proxy.nft`, `30-amneziawg.nft`) не затрагиваются.
++- **Firewall:** отдельный файл `/etc/nftables.d/tables/40-mieru.nft` с проверкой `nft -c -f /etc/nftables.conf` и синхронизацией `fail2ban.service`. Правила других служб (`10-ssh.nft`, `20-proxy.nft`, `30-amneziawg.nft`) не затрагиваются.
+ - **Домены и TLS:** Mieru не использует TLS и не требует поддомена, сертификатов ACME или сайта-заглушки.
+ - **Секреты:** хранятся в отдельной секции `.mieru` файла `/etc/omega-proxy/secrets/secrets.json` (существующие ключи других протоколов не изменяются).
+ 
+@@ -32,6 +32,6 @@
+ ## 4. Управление, обновление, бэкапы и удаление
+ 
+ - **Независимое меню управления:** `Пункт 3 -> 8. Управление Mieru` (установка на работающий сервер, статус, старт/стоп/рестарт, обновление бинарника без перезапуска других служб, переустановка, полное удаление).
+-- **Резервное копирование:** `/etc/mita`, `/etc/systemd/system/mita.service` и `/etc/nftables.d/40-mieru.nft` автоматически включаются в шифрованные бэкапы `age` при наличии Mieru.
++- **Резервное копирование:** `/etc/mita`, `/etc/systemd/system/mita.service` и `/etc/nftables.d/tables/40-mieru.nft` автоматически включаются в шифрованные бэкапы `age` при наличии Mieru.
+ - **Откат:** сбой установки, обновления или невалидный JSON вызывают автоматический откат транзакции и очистку незавершённых артефактов Mieru без влияния на остальные службы `Omega_Proxy`.
+-- **Удаление:** очищает только артефакты Mieru (`mita.service`, `/usr/local/bin/mita`, `/etc/mita`, `/etc/nftables.d/40-mieru.nft`, пользователя `mita`, секцию `.mieru`), скрывает вкладку на портале и не затрагивает Caddy, Xray, AmneziaWG и TeleMT.
++- **Удаление:** очищает только артефакты Mieru (`mita.service`, `/usr/local/bin/mita`, `/etc/mita`, `/etc/nftables.d/tables/40-mieru.nft`, пользователя `mita`, секцию `.mieru`), скрывает вкладку на портале и не затрагивает Caddy, Xray, AmneziaWG и TeleMT.

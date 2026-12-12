@@ -1,0 +1,231 @@
+--- a/core/domains.sh
++++ b/core/domains.sh
+@@ -80,15 +80,15 @@
+ protocols_select_interactive() {
+     ui_header "Выбор устанавливаемых протоколов"
+     printf '  Обязательный стек (устанавливается всегда): %bCaddy + Xray (VLESS XHTTP + Hysteria 2) + сайты + портал%b\n' "$UI_CYAN" "$UI_RESET"
+-    printf '  Опциональные протоколы: NaiveProxy, AmneziaWG 3.1, TeleMT Web Proxy, Mieru (TCP/UDP), TeleMT MTProto (ee)\n\n'
++    printf '  Опциональные протоколы: NaiveProxy, AmneziaWG 3.1, TeleMT Web Proxy, Mieru (TCP/UDP)\n\n'
+ 
+     OMEGA_SEL_NAIVE=1
+     OMEGA_SEL_AWG=1
+     OMEGA_SEL_TELEMT=1
+     OMEGA_SEL_MIERU=1
+-    OMEGA_SEL_TELEMT_MTPROTO=1
++    OMEGA_SEL_TELEMT_MTPROTO=0
+ 
+-    if ! ui_confirm "Установить все протоколы (VLESS XHTTP + Hysteria 2, NaiveProxy, AmneziaWG 3.1, TeleMT Web, Mieru, TeleMT MTProto)?" "Y"; then
++    if ! ui_confirm "Установить все протоколы (VLESS XHTTP + Hysteria 2, NaiveProxy, AmneziaWG 3.1, TeleMT Web, Mieru)?" "Y"; then
+         if ui_confirm "Установить протокол NaiveProxy (HTTP/2 forwardproxy)?" "Y"; then
+             OMEGA_SEL_NAIVE=1
+         else
+@@ -109,16 +109,16 @@
+         else
+             OMEGA_SEL_MIERU=0
+         fi
+-        if [[ "$OMEGA_SEL_TELEMT" -eq 1 ]]; then
+-            if ui_confirm "Установить отдельный TeleMT MTProto (Fake-TLS ee + Self-SNI-Steal, поддомен не требуется)?" "Y"; then
+-                OMEGA_SEL_TELEMT_MTPROTO=1
+-            else
+-                OMEGA_SEL_TELEMT_MTPROTO=0
+-            fi
+-        else
+-            OMEGA_SEL_TELEMT_MTPROTO=0
+-            log_info "domains" "TeleMT MTProto пропущен (для Self-SNI-Steal требуется домен TeleMT Web Proxy)."
+-        fi
++    fi
++
++    # Запрос установки обычного TeleMT MTProto выполняется строго в процессе установки TeleMT Web Proxy.
++    # Если он уже установлен на сервере и TeleMT Web Proxy включён — сохраняем флаг, иначе 0.
++    if [[ "$OMEGA_SEL_TELEMT" -eq 1 ]] \
++        && { [[ -f "${OMEGA_TELEMT_MTPROTO_CONF:-/etc/telemt-mtproto/config.toml}" ]] \
++            || [[ -f "${OMEGA_TELEMT_MTPROTO_UNIT:-/etc/systemd/system/telemt-mtproto.service}" ]]; }; then
++        OMEGA_SEL_TELEMT_MTPROTO=1
++    else
++        OMEGA_SEL_TELEMT_MTPROTO=0
+     fi
+ 
+     OMEGA_SEL_PROTO_SET=1
+@@ -141,9 +141,6 @@
+     printf '    Mieru (TCP/UDP)                 : %b%s%b\n' \
+         "$( [[ "$OMEGA_SEL_MIERU" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
+         "$( [[ "$OMEGA_SEL_MIERU" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
+-    printf '    TeleMT MTProto (Fake-TLS ee)    : %b%s%b\n' \
+-        "$( [[ "$OMEGA_SEL_TELEMT_MTPROTO" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
+-        "$( [[ "$OMEGA_SEL_TELEMT_MTPROTO" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
+     printf '    Требуется поддоменов            : %b%d%b (+ 1 основной домен = %d доменов)\n' \
+         "$UI_CYAN" "$sub_cnt" "$UI_RESET" "$((sub_cnt + 1))"
+ }
+--- a/modules/telemt.sh
++++ b/modules/telemt.sh
+@@ -457,8 +457,56 @@
+     systemctl reload caddy.service
+ }
+ 
++# Опциональный запрос установки обычного TeleMT MTProto (вызывается строго при установке TeleMT Web Proxy)
++_telemt_handle_optional_mtproto() {
++    if ! declare -F telemt_mtproto_install_and_configure >/dev/null 2>&1; then
++        return 0
++    fi
++
++    local already_installed=0
++    if [[ -f "${OMEGA_TELEMT_MTPROTO_CONF:-/etc/telemt-mtproto/config.toml}" ]] \
++        || [[ -f "${OMEGA_TELEMT_MTPROTO_UNIT:-/etc/systemd/system/telemt-mtproto.service}" ]]; then
++        already_installed=1
++    fi
++
++    if [[ "$already_installed" -eq 1 ]]; then
++        log_info "telemt" "Обычный TeleMT MTProto уже установлен — повторный запрос пропущен; синхронизация конфигурации."
++        if telemt_mtproto_install_and_configure; then
++            _telemt_mtproto_set_config_flag true
++            # shellcheck disable=SC2034
++            OMEGA_SEL_TELEMT_MTPROTO=1
++            return 0
++        fi
++        log_warning "telemt" "Не удалось синхронизировать уже установленный TeleMT MTProto."
++        return 1
++    fi
++
++    if ui_confirm "Дополнительно установить обычный TeleMT MTProto (Fake-TLS ee + Self-SNI-Steal на домене TeleMT Web Proxy)?" "N"; then
++        if telemt_mtproto_install_and_configure; then
++            _telemt_mtproto_set_config_flag true
++            # shellcheck disable=SC2034
++            OMEGA_SEL_TELEMT_MTPROTO=1
++            return 0
++        fi
++        log_error "telemt" "Ошибка установки обычного TeleMT MTProto (TeleMT Web Proxy продолжает работу)."
++        return 1
++    fi
++
++    _telemt_mtproto_set_config_flag false
++    state_update_jq '.proxy.components.telemt_mtproto = "disabled"'
++    # shellcheck disable=SC2034
++    OMEGA_SEL_TELEMT_MTPROTO=0
++    log_info "telemt" "Установлен только TeleMT Web Proxy (обычный TeleMT MTProto пропущен по выбору пользователя)."
++    return 0
++}
++
+ # Полная транзакционная установка и запуск TeleMT + tproxy-server
++# shellcheck disable=SC2120
+ telemt_install_and_configure() {
++    local offer_mtproto=0
++    if [[ "${1:-}" == "--offer-mtproto" ]]; then
++        offer_mtproto=1
++    fi
+     trap '_telemt_cleanup_build' RETURN
+ 
+     _telemt_ensure_users_and_dirs
+@@ -560,4 +608,8 @@
+     tx_commit
+     state_update_jq '.proxy.components.telemt = "installed" | .proxy.components.tproxy_server = "installed"'
+     log_success "telemt" "TeleMT (127.0.0.1:${OMEGA_TELEMT_PORT} -> Xray SOCKS5) + tproxy-server (127.0.0.1:8080, /readyz=OK) и маршрут Caddy успешно развёрнуты."
++
++    if [[ "$offer_mtproto" -eq 1 ]]; then
++        _telemt_handle_optional_mtproto || return 1
++    fi
+ }
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -313,7 +313,6 @@
+                     protocols_is_enabled amneziawg && plan_steps+=("Установка AmneziaWG 3.1 DKMS (MTU 1280, nftables NAT/MSS, kernel watchdog)")
+                     protocols_is_enabled telemt && plan_steps+=("Установка TeleMT (SOCKS5 Xray) + tproxy-server (Telegram Web Proxy)")
+                     protocols_is_enabled mieru && plan_steps+=("Установка Mieru (TCP/UDP, DIRECT или Xray SOCKS5)")
+-                    protocols_is_enabled telemt_mtproto && plan_steps+=("Установка TeleMT MTProto (Fake-TLS ee + Self-SNI-Steal)")
+                     plan_steps+=(
+                         "Генерация единого оформления Zensical на активных доменах"
+                         "Развёртывание портала авторизации (Fail2ban) и панели конфигов/подписок"
+@@ -354,9 +353,9 @@
+                             log_info "main" "AmneziaWG 3.1 пропущен по выбору пользователя."
+                         fi
+                         if protocols_is_enabled telemt; then
+-                            telemt_install_and_configure
++                            telemt_install_and_configure --offer-mtproto
+                         else
+-                            state_update_jq '.proxy.components.telemt = "disabled" | .proxy.components.tproxy_server = "disabled"'
++                            state_update_jq '.proxy.components.telemt = "disabled" | .proxy.components.tproxy_server = "disabled" | .proxy.components.telemt_mtproto = "disabled"'
+                             log_info "main" "TeleMT и tproxy-server пропущены по выбору пользователя."
+                         fi
+                         if protocols_is_enabled mieru; then
+@@ -365,12 +364,6 @@
+                             state_update_jq '.proxy.components.mieru = "disabled"'
+                             log_info "main" "Mieru пропущен по выбору пользователя."
+                         fi
+-                        if protocols_is_enabled telemt_mtproto; then
+-                            telemt_mtproto_install_and_configure
+-                        else
+-                            state_update_jq '.proxy.components.telemt_mtproto = "disabled"'
+-                            log_info "main" "TeleMT MTProto пропущен по выбору пользователя."
+-                        fi
+                         decoys_install_and_configure
+                         portal_install_and_configure
+                         state_update_jq '.proxy.installed = true | .proxy.status = "installed"'
+--- a/modules/reinstall.sh
++++ b/modules/reinstall.sh
+@@ -54,6 +54,7 @@
+ _reinstall_run_stack_pipeline() {
+     local force_theme="${1:-0}"
+     local bak_id="$2"
++    local offer_mtproto="${3:-0}"
+ 
+     resources_check_and_prepare_swap
+ 
+@@ -74,9 +75,16 @@
+         state_update_jq '.proxy.components.amneziawg = "disabled"'
+     fi
+     if protocols_is_enabled telemt; then
+-        if ! telemt_install_and_configure; then
+-            _reinstall_offer_rollback "$bak_id" "TeleMT + tproxy-server"
+-            return 1
++        if [[ "$offer_mtproto" -eq 1 ]]; then
++            if ! telemt_install_and_configure --offer-mtproto; then
++                _reinstall_offer_rollback "$bak_id" "TeleMT + tproxy-server"
++                return 1
++            fi
++        else
++            if ! telemt_install_and_configure; then
++                _reinstall_offer_rollback "$bak_id" "TeleMT + tproxy-server"
++                return 1
++            fi
+         fi
+     else
+         state_update_jq '.proxy.components.telemt = "disabled" | .proxy.components.tproxy_server = "disabled"'
+@@ -89,12 +97,16 @@
+     else
+         state_update_jq '.proxy.components.mieru = "disabled"'
+     fi
+-    if protocols_is_enabled telemt_mtproto; then
+-        if ! telemt_mtproto_install_and_configure; then
+-            _reinstall_offer_rollback "$bak_id" "TeleMT MTProto"
+-            return 1
++    if [[ "$offer_mtproto" -ne 1 ]]; then
++        if protocols_is_enabled telemt_mtproto; then
++            if ! telemt_mtproto_install_and_configure; then
++                _reinstall_offer_rollback "$bak_id" "TeleMT MTProto"
++                return 1
++            fi
++        else
++            state_update_jq '.proxy.components.telemt_mtproto = "disabled"'
+         fi
+-    else
++    elif ! protocols_is_enabled telemt; then
+         state_update_jq '.proxy.components.telemt_mtproto = "disabled"'
+     fi
+     if ! decoys_install_and_configure "$force_theme"; then
+@@ -293,7 +305,7 @@
+         return 1
+     fi
+ 
+-    if _reinstall_run_stack_pipeline 1 "$bak_id"; then
++    if _reinstall_run_stack_pipeline 1 "$bak_id" 1; then
+         log_success "reinstall" "Полная переустановка с нуля успешно завершена."
+     fi
+ }
+@@ -379,7 +391,7 @@
+                             continue
+                         fi
+                     fi
+-                    if telemt_install_and_configure && portal_install_and_configure; then
++                    if telemt_install_and_configure --offer-mtproto && portal_install_and_configure; then
+                         log_success "reinstall" "TeleMT и tproxy-server переустановлены и синхронизированы с порталом."
+                     else
+                         _reinstall_offer_rollback "$bak_id" "TeleMT + tproxy-server"

@@ -1,0 +1,67 @@
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -19,6 +19,11 @@
+     "core/checks.sh" \
+     "core/state.sh" \
+     "core/secrets.sh" \
++    "core/backup.sh" \
++    "core/transaction.sh" \
++    "core/resources.sh" \
++    "core/domains.sh" \
++    "core/acme.sh" \
+     "modules/init_server.sh"; do
+     if [[ ! -r "${OMEGA_ROOT}/${_req}" ]]; then
+         printf '[ERROR] Отсутствует обязательный модуль: %s/%s\n' "$OMEGA_ROOT" "$_req" >&2
+@@ -40,11 +45,24 @@
+ source "${OMEGA_ROOT}/core/state.sh"
+ # shellcheck source=core/secrets.sh
+ source "${OMEGA_ROOT}/core/secrets.sh"
++# shellcheck source=core/backup.sh
++source "${OMEGA_ROOT}/core/backup.sh"
++# shellcheck source=core/transaction.sh
++source "${OMEGA_ROOT}/core/transaction.sh"
++# shellcheck source=core/resources.sh
++source "${OMEGA_ROOT}/core/resources.sh"
++# shellcheck source=core/domains.sh
++source "${OMEGA_ROOT}/core/domains.sh"
++# shellcheck source=core/acme.sh
++source "${OMEGA_ROOT}/core/acme.sh"
+ # shellcheck source=modules/init_server.sh
+ source "${OMEGA_ROOT}/modules/init_server.sh"
+ 
+ _global_cleanup() {
+     local rc=$?
++    if [[ "$rc" -ne 0 && "${TX_ACTIVE:-0}" -eq 1 ]]; then
++        tx_rollback "Аварийное завершение процесса (код ${rc})" 2>/dev/null || true
++    fi
+     _init_cleanup_temp 2>/dev/null || true
+     lock_release 2>/dev/null || true
+     if [[ "$rc" -ne 0 ]]; then
+@@ -69,7 +87,7 @@
+     esac
+ 
+     if [[ "$init_status" == "completed" ]]; then
+-        st_install="${UI_CYAN}[доступно — реализация на Этапе 5]${UI_RESET}"
++        st_install="${UI_CYAN}[доступно — Этап 5.1: фундамент]${UI_RESET}"
+     else
+         st_install="${UI_DIM}[заблокировано до завершения Пункта 1]${UI_RESET}"
+     fi
+@@ -120,7 +138,17 @@
+                 if [[ "$init_status" != "completed" ]]; then
+                     log_warning "main" "Пункт 2 недоступен: сначала завершите Пункт 1 (начальную настройку и проверку после перезагрузки)."
+                 else
+-                    log_info "main" "Пункт 2 (Установка Omega_Proxy) будет подключён на Этапах 4–7."
++                    ui_print_plan "Этап 5.1 — Подготовка фундамента Пункта 2" \
++                        "Проверка RAM и настройка защищённого /swapfile 2 ГБ (если RAM < 2 ГБ)" \
++                        "Создание контрольной шифрованной резервной копии (age + SHA-256)" \
++                        "Настройка доменов и 5 нейтральных поддоменов (авто или вручную) + проверка DNS A/AAAA" \
++                        "Настройка ACME TLS (DNS-01 wildcard через lego по умолчанию или HTTP-01)"
++                    if ui_confirm "Запустить подготовку фундамента Пункта 2?" "Y"; then
++                        resources_check_and_prepare_swap
++                        backup_create "pre-install-foundation" >/dev/null
++                        domains_configure_interactive
++                        acme_configure_interactive
++                    fi
+                 fi
+                 ui_pause
+                 ;;

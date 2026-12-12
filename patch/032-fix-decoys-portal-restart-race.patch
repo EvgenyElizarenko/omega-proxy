@@ -1,0 +1,56 @@
+--- a/modules/decoys.sh
++++ b/modules/decoys.sh
+@@ -1110,20 +1110,49 @@
+         fi
+     fi
+ 
+-    # Перезапуск omega-portal, если уже установлен (подхват новой темы)
++    # Перезапуск omega-portal и ожидание готовности Unix-сокета (0660 для caddy)
+     if systemctl is-active --quiet omega-portal.service 2>/dev/null; then
+         systemctl restart omega-portal.service || true
++        local p_sock="${OMEGA_PORTAL_SOCK:-/run/omega-portal/portal.sock}"
++        local wait_p p_ok=0 p_perm=""
++        for (( wait_p = 1; wait_p <= 20; wait_p++ )); do
++            p_perm="$(stat -c '%a' "$p_sock" 2>/dev/null || true)"
++            if systemctl is-active --quiet omega-portal.service && [[ -S "$p_sock" && "$p_perm" == "660" ]]; then
++                p_ok=1
++                break
++            fi
++            sleep 0.5
++        done
++        if [[ "$p_ok" -ne 1 ]]; then
++            if [[ -d "$bak_www" ]]; then
++                rm -rf "${OMEGA_WWW_DIR:?}"
++                cp -a "$bak_www" "$OMEGA_WWW_DIR"
++                systemctl restart tproxy-server.service 2>/dev/null || true
++                systemctl restart omega-portal.service 2>/dev/null || true
++            fi
++            tx_rollback "omega-portal.service не подготовил сокет ${p_sock} после смены темы"
++            return 1
++        fi
+     fi
+ 
+-    # Внешняя проверка HTTPS на всех 6 доменах
+-    local ep
++    # Внешняя проверка HTTPS на всех 6 доменах (с повторами после перезапуска служб)
++    local ep ep_ok try_i
+     for dom in "${domains[@]}"; do
+         for ep in "/" "/policy.html" "/style.css" "/theme.js" "/favicon.svg"; do
+-            if ! curl -4 -fsSI --http2 --max-time 8 "https://${dom}${ep}" >/dev/null 2>&1; then
++            ep_ok=0
++            for (( try_i = 1; try_i <= 3; try_i++ )); do
++                if curl -4 -fsSI --http2 --max-time 8 "https://${dom}${ep}" >/dev/null 2>&1; then
++                    ep_ok=1
++                    break
++                fi
++                sleep 1
++            done
++            if [[ "$ep_ok" -ne 1 ]]; then
+                 if [[ -d "$bak_www" ]]; then
+                     rm -rf "${OMEGA_WWW_DIR:?}"
+                     cp -a "$bak_www" "$OMEGA_WWW_DIR"
+                     systemctl restart tproxy-server.service 2>/dev/null || true
++                    systemctl restart omega-portal.service 2>/dev/null || true
+                 fi
+                 tx_rollback "Проверка HTTPS https://${dom}${ep} не пройдена после публикации единого оформления"
+                 return 1

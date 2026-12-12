@@ -1,0 +1,11 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,7 +3,7 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="1.0.0"
++readonly OMEGA_VERSION="1.0.0-rc1"
+ readonly OMEGA_SCHEMA_VERSION=1
+ 
+ readonly OMEGA_ETC_DIR="/etc/omega-proxy"

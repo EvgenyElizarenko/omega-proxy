@@ -1,0 +1,245 @@
+--- a/modules/mieru.sh
++++ b/modules/mieru.sh
+@@ -579,22 +579,22 @@
+ q_u = urllib.parse.quote(user, safe="")
+ q_p = urllib.parse.quote(pwd, safe="")
+ 
+-params = [
+-    ("mtu", str(mtu)),
+-    ("multiplexing", "MULTIPLEXING_LOW"),
+-]
+-if tcp_p and tr in ("TCP+UDP", "TCP"):
+-    params.append(("port", str(tcp_p)))
+-if udp_p and tr in ("TCP+UDP", "UDP"):
+-    params.append(("port", str(udp_p)))
+-params.append(("profile", "Omega-Mieru"))
++def build_one(port_val: str, proto: str, name: str) -> str:
++    params = [
++        ("mtu", str(mtu)),
++        ("multiplexing", "MULTIPLEXING_LOW"),
++        ("port", str(port_val)),
++        ("profile", name),
++        ("protocol", proto),
++    ]
++    return f"mierus://{q_u}:{q_p}@{ip}?{urllib.parse.urlencode(params)}#{name}"
++
++out = []
+ if tcp_p and tr in ("TCP+UDP", "TCP"):
+-    params.append(("protocol", "TCP"))
++    out.append(build_one(tcp_p, "TCP", "Omega-Mieru-TCP"))
+ if udp_p and tr in ("TCP+UDP", "UDP"):
+-    params.append(("protocol", "UDP"))
+-
+-qs = urllib.parse.urlencode(params)
+-print(f"mierus://{q_u}:{q_p}@{ip}?{qs}")
++    out.append(build_one(udp_p, "UDP", "Omega-Mieru-UDP"))
++print("\n".join(out))
+ PYEOF
+ }
+ 
+--- a/modules/portal.sh
++++ b/modules/portal.sh
+@@ -416,6 +416,8 @@
+     telemt_srv_path = html.escape(c.get("telemt_server_path", ""))
+     telemt_enc_sec = html.escape(c.get("telemt_encoded_secret", ""))
+     mieru_uri = html.escape(c.get("mieru_uri", ""))
++    mieru_tcp_uri = html.escape(c.get("mieru_tcp_uri", ""))
++    mieru_udp_uri = html.escape(c.get("mieru_udp_uri", ""))
+     mieru_json = html.escape(c.get("mieru_json", ""))
+     mieru_tr = html.escape(c.get("mieru_transport", ""))
+     mieru_ports = html.escape(c.get("mieru_ports", ""))
+@@ -531,18 +533,41 @@
+     </section>
+ """ if en_telemt else ""
+ 
+-    sec_mieru = f"""
+-    <section class="card tab-panel" id="tab-mieru">
+-      <h2>Mieru Proxy (XChaCha20-Poly1305)</h2>
+-      <p class="subtitle">Share link is also included in the Karing subscription. Ensure system clock synchronization (NTP) on the client device.</p>
+-      <div class="sub-card">
++    mieru_cards = []
++    if mieru_tcp_uri:
++        mieru_cards.append(f"""      <div class="sub-card">
++        <strong>Mieru TCP — <code>Omega-Mieru-TCP</code></strong>
++        <div class="code-box" id="code-mieru-tcp">{mieru_tcp_uri}</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-mieru-tcp">Copy TCP Link</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/mieru-tcp" data-qr-title="Omega-Mieru-TCP">QR</button>
++        </div>
++      </div>""")
++    if mieru_udp_uri:
++        mieru_cards.append(f"""      <div class="sub-card">
++        <strong>Mieru UDP — <code>Omega-Mieru-UDP</code></strong>
++        <div class="code-box" id="code-mieru-udp">{mieru_udp_uri}</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-mieru-udp">Copy UDP Link</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/mieru-udp" data-qr-title="Omega-Mieru-UDP">QR</button>
++        </div>
++      </div>""")
++    if not mieru_cards and mieru_uri:
++        mieru_cards.append(f"""      <div class="sub-card">
+         <strong>Simple Share Link (<code>mierus://</code>)</strong>
+         <div class="code-box" id="code-mieru-uri">{mieru_uri}</div>
+         <div class="actions-row" style="margin-bottom:0;">
+           <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-mieru-uri">Copy mierus:// Link</button>
+           <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/mieru" data-qr-title="Mieru Share Link">QR</button>
+         </div>
+-      </div>
++      </div>""")
++    mieru_cards_html = "\n".join(mieru_cards)
++
++    sec_mieru = f"""
++    <section class="card tab-panel" id="tab-mieru">
++      <h2>Mieru Proxy (XChaCha20-Poly1305)</h2>
++      <p class="subtitle">Named TCP/UDP share links are included in the Karing subscription. Ensure system clock synchronization (NTP) on the client device.</p>
++{mieru_cards_html}
+       <div class="sub-card" style="margin-bottom:0;">
+         <strong>Official Mieru Client <code>client_config.json</code></strong>
+         <div class="code-box" id="code-mieru-json">{mieru_json}</div>
+@@ -1296,26 +1321,43 @@
+     m_mtu = int(mieru_sec.get("mtu") or 1400)
+     m_egress = str(mieru_sec.get("egress_mode") or "direct")
+ 
+-    m_params = [("mtu", str(m_mtu)), ("multiplexing", "MULTIPLEXING_LOW")]
++    q_mu = urllib.parse.quote(m_user, safe="")
++    q_mp = urllib.parse.quote(m_pass, safe="")
+     m_bindings = []
+     m_ports_list = []
++    mieru_tcp_uri = ""
++    mieru_udp_uri = ""
++    mieru_karing_uris = []
++
+     if m_tcp and m_tr in ("TCP+UDP", "TCP"):
+-        m_params.append(("port", str(int(m_tcp))))
+-        m_bindings.append({"port": int(m_tcp), "protocol": "TCP"})
+-        m_ports_list.append(f"{int(m_tcp)}/TCP")
+-    if m_udp and m_tr in ("TCP+UDP", "UDP"):
+-        m_params.append(("port", str(int(m_udp))))
+-        m_bindings.append({"port": int(m_udp), "protocol": "UDP"})
+-        m_ports_list.append(f"{int(m_udp)}/UDP")
+-    m_params.append(("profile", "Omega-Mieru"))
+-    if m_tcp and m_tr in ("TCP+UDP", "TCP"):
+-        m_params.append(("protocol", "TCP"))
++        p_tcp = int(m_tcp)
++        m_bindings.append({"port": p_tcp, "protocol": "TCP"})
++        m_ports_list.append(f"{p_tcp}/TCP")
++        qs_tcp = urllib.parse.urlencode([
++            ("mtu", str(m_mtu)),
++            ("multiplexing", "MULTIPLEXING_LOW"),
++            ("port", str(p_tcp)),
++            ("profile", "Omega-Mieru-TCP"),
++            ("protocol", "TCP"),
++        ])
++        mieru_tcp_uri = f"mierus://{q_mu}:{q_mp}@{pub_ip}?{qs_tcp}#Omega-Mieru-TCP"
++        mieru_karing_uris.append(mieru_tcp_uri)
++
+     if m_udp and m_tr in ("TCP+UDP", "UDP"):
+-        m_params.append(("protocol", "UDP"))
++        p_udp = int(m_udp)
++        m_bindings.append({"port": p_udp, "protocol": "UDP"})
++        m_ports_list.append(f"{p_udp}/UDP")
++        qs_udp = urllib.parse.urlencode([
++            ("mtu", str(m_mtu)),
++            ("multiplexing", "MULTIPLEXING_LOW"),
++            ("port", str(p_udp)),
++            ("profile", "Omega-Mieru-UDP"),
++            ("protocol", "UDP"),
++        ])
++        mieru_udp_uri = f"mierus://{q_mu}:{q_mp}@{pub_ip}?{qs_udp}#Omega-Mieru-UDP"
++        mieru_karing_uris.append(mieru_udp_uri)
+ 
+-    q_mu = urllib.parse.quote(m_user, safe="")
+-    q_mp = urllib.parse.quote(m_pass, safe="")
+-    mieru_uri = f"mierus://{q_mu}:{q_mp}@{pub_ip}?{urllib.parse.urlencode(m_params)}"
++    mieru_uri = mieru_tcp_uri or mieru_udp_uri
+     mieru_ports_str = ", ".join(m_ports_list)
+     mieru_json = json.dumps(
+         {
+@@ -1340,13 +1382,16 @@
+     m_tr = ""
+     m_egress = ""
+     mieru_uri = ""
++    mieru_tcp_uri = ""
++    mieru_udp_uri = ""
++    mieru_karing_uris = []
+     mieru_json = ""
+     mieru_ports_str = ""
+ 
+ karing_uris = (
+     [vless_uri, hy2_uri]
+     + ([naive_uri] if en_naive and naive_uri else [])
+-    + ([mieru_uri] if en_mieru and mieru_uri else [])
++    + (mieru_karing_uris if en_mieru else [])
+ )
+ karing_raw = "\n".join(karing_uris) + "\n"
+ karing_sub_b64 = base64.b64encode(karing_raw.encode("utf-8")).decode("ascii")
+@@ -1507,6 +1552,10 @@
+     qr_targets["telemt"] = telemt_tg_url
+ if en_mieru and mieru_uri:
+     qr_targets["mieru"] = mieru_uri
++if en_mieru and mieru_tcp_uri:
++    qr_targets["mieru-tcp"] = mieru_tcp_uri
++if en_mieru and mieru_udp_uri:
++    qr_targets["mieru-udp"] = mieru_udp_uri
+ 
+ payload = {
+     "enabled_protocols": {
+@@ -1549,6 +1598,8 @@
+         "telemt_server_path": t_srv_path,
+         "telemt_encoded_secret": t_enc_secret,
+         "mieru_uri": mieru_uri,
++        "mieru_tcp_uri": mieru_tcp_uri,
++        "mieru_udp_uri": mieru_udp_uri,
+         "mieru_json": mieru_json,
+         "mieru_transport": m_tr,
+         "mieru_ports": mieru_ports_str,
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -161,7 +161,7 @@
+     p_pass="$(secrets_get '.portal.password')"
+ 
+     local happ_sub_url happ_url karing_sub_url karing_url
+-    local vless_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url mieru_uri
++    local vless_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url mieru_uri mieru_tcp_uri mieru_udp_uri
+     local xhttp_d hy2_d naive_d telemt_d xhttp_fp awg_port mieru_tr mieru_ports mieru_egress
+ 
+     if [[ -r "$OMEGA_PORTAL_CONF" ]]; then
+@@ -180,6 +180,8 @@
+         naive_d="$(jq -r '.clients.naive_domain // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         telemt_d="$(jq -r '.clients.telemt_domain // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         mieru_uri="$(jq -r '.clients.mieru_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        mieru_tcp_uri="$(jq -r '.clients.mieru_tcp_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        mieru_udp_uri="$(jq -r '.clients.mieru_udp_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         mieru_tr="$(jq -r '.clients.mieru_transport // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         mieru_ports="$(jq -r '.clients.mieru_ports // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         mieru_egress="$(jq -r '.clients.mieru_egress // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+@@ -217,9 +219,13 @@
+         printf '    Telegram URI: %s\n' "$telemt_tg_url"
+         printf '    Web ссылка:   %s\n' "${telemt_tme_url:--}"
+     fi
+-    if protocols_is_enabled mieru && [[ -n "$mieru_uri" ]]; then
++    if protocols_is_enabled mieru && { [[ -n "$mieru_tcp_uri" ]] || [[ -n "$mieru_udp_uri" ]] || [[ -n "$mieru_uri" ]]; }; then
+         printf '  [Mieru] (%s, порты: %s, egress: %s):\n' "${mieru_tr:--}" "${mieru_ports:--}" "${mieru_egress:-direct}"
+-        printf '    Ссылка mierus://: %s\n' "$mieru_uri"
++        [[ -n "$mieru_tcp_uri" ]] && printf '    TCP (Omega-Mieru-TCP): %s\n' "$mieru_tcp_uri"
++        [[ -n "$mieru_udp_uri" ]] && printf '    UDP (Omega-Mieru-UDP): %s\n' "$mieru_udp_uri"
++        if [[ -z "$mieru_tcp_uri" && -z "$mieru_udp_uri" ]]; then
++            printf '    Ссылка mierus://:      %s\n' "$mieru_uri"
++        fi
+     fi
+     ui_line
+ 
+--- a/docs/MIERU.md
++++ b/docs/MIERU.md
+@@ -23,9 +23,9 @@
+ ## 3. Клиентские подключения и веб-портал
+ 
+ При активном Mieru на веб-портале открывается вкладка **Mieru**, содержащая:
+-- простую ссылку `mierus://...` и QR-код;
++- раздельные именованные ссылки `mierus://...#Omega-Mieru-TCP` и `mierus://...#Omega-Mieru-UDP` с отдельными QR-кодами;
+ - готовый JSON-конфиг `client_config.json` для официального клиента `mieru`;
+-- автоматическое добавление ссылки `mierus://...` в Base64-подписку **Karing** (`/sub/<token>`). JSON-подписка **HAPP** не изменяется.
++- автоматическое добавление раздельных именованных ссылок `Omega-Mieru-TCP` / `Omega-Mieru-UDP` в Base64-подписку **Karing** (`/sub/<token>`). JSON-подписка **HAPP** не изменяется.
+ 
+ > **Важно:** криптография Mieru (`XChaCha20-Poly1305`) зависит от точного системного времени. Часы сервера и клиентского устройства должны быть синхронизированы по NTP (допуск не более 1 минуты).
+ 

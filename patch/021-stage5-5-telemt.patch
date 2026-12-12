@@ -1,0 +1,98 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -5,3 +5,3 @@
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="0.5.4-stage5.4"
++readonly OMEGA_VERSION="0.5.5-stage5.5"
+ readonly OMEGA_SCHEMA_VERSION=1
+@@ -33,3 +33,14 @@
+ readonly OMEGA_AWG_PPA_FPR="75C9DD72C799870E310542E24166F2C257290828"
+ readonly OMEGA_AWG_DKMS_HOOK="/etc/kernel/postinst.d/99-omega-awg-dkms-check"
++readonly OMEGA_TELEMT_BIN="/usr/local/bin/telemt"
++readonly OMEGA_TELEMT_ETC_DIR="/etc/telemt"
++readonly OMEGA_TELEMT_CONF="/etc/telemt/telemt.toml"
++readonly OMEGA_TELEMT_PORT="2398"
++readonly OMEGA_TPROXY_BIN="/usr/local/bin/tproxy-server"
++readonly OMEGA_TPROXY_ETC_DIR="/etc/tproxy-server"
++readonly OMEGA_TPROXY_CONF="/etc/tproxy-server/config.json"
++readonly OMEGA_TPROXY_PROFILES="/etc/tproxy-server/profiles.json"
++readonly OMEGA_TPROXY_TOKEN_KEY="/etc/tproxy-server/token.key"
++readonly OMEGA_TPROXY_LISTEN="127.0.0.1:8080"
++readonly OMEGA_TPROXY_ADMIN="127.0.0.1:8081"
+ readonly OMEGA_CADDY_BIN="/usr/local/bin/caddy"
+--- a/core/secrets.sh
++++ b/core/secrets.sh
+@@ -264,3 +264,22 @@
+         --arg h3 "${h3_s}-${h3_e}" --arg h4 "${h4_s}-${h4_e}" \
+         --arg i1 "$i1_pkt" --arg cn "$cfg_name"
+ }
++
++# Гарантирует наличие секретов TeleMT / tproxy-server (не перезаписывает без --rotate)
++# shellcheck disable=SC2120
++secrets_ensure_telemt() {
++    local rotate="${1:-}"
++    secrets_init_vault
++    if [[ "$rotate" != "--rotate" \
++        && -n "$(secrets_get '.telemt.secret')" \
++        && -n "$(secrets_get '.telemt.base_path')" \
++        && -n "$(secrets_get '.telemt.config_name')" ]]; then
++        return 0
++    fi
++    local t_secret t_path t_name
++    t_secret="$(openssl rand -hex 16)"
++    t_path="$(secrets_gen_alnum 16 | tr '[:upper:]' '[:lower:]')"
++    t_name="$(secrets_gen_alnum 25)"
++    secrets_update_jq '.telemt = {secret: $s, base_path: $bp, config_name: $n}' \
++        --arg s "$t_secret" --arg bp "$t_path" --arg n "$t_name"
++}
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -25,4 +25,5 @@
+     "modules/caddy.sh" \
+     "modules/xray.sh" \
+     "modules/amneziawg.sh" \
++    "modules/telemt.sh" \
+     "modules/init_server.sh"; do
+@@ -60,4 +61,6 @@
+ # shellcheck source=modules/amneziawg.sh
+ source "${OMEGA_ROOT}/modules/amneziawg.sh"
++# shellcheck source=modules/telemt.sh
++source "${OMEGA_ROOT}/modules/telemt.sh"
+ # shellcheck source=modules/init_server.sh
+ source "${OMEGA_ROOT}/modules/init_server.sh"
+@@ -69,3 +72,4 @@
+     _caddy_cleanup_build 2>/dev/null || true
++    _telemt_cleanup_build 2>/dev/null || true
+     _init_cleanup_temp 2>/dev/null || true
+     lock_release 2>/dev/null || true
+@@ -97,3 +101,7 @@
+     if [[ "$init_status" == "completed" ]]; then
+-        st_install="${UI_CYAN}[доступно — Этап 5.4: фундамент + Caddy + Xray + AmneziaWG 3.1]${UI_RESET}"
++        if [[ "$(state_get '.proxy.status' '')" == "installed" ]]; then
++            st_install="${UI_GREEN}[установлено — все 5 стеков активны]${UI_RESET}"
++        else
++            st_install="${UI_CYAN}[доступно — Этап 5.5: полный стек прокси]${UI_RESET}"
++        fi
+     else
+@@ -149,9 +157,10 @@
+-                    ui_print_plan "Этап 5.4 — Фундамент + Caddy + Xray + AmneziaWG 3.1 (DKMS)" \
++                    ui_print_plan "Этап 5.5 — Полная установка прокси-инфраструктуры Omega_Proxy" \
+                         "Проверка RAM и настройка защищённого /swapfile 2 ГБ (если RAM < 2 ГБ)" \
+                         "Создание контрольной шифрованной резервной копии (age + SHA-256)" \
+                         "Проверка или настройка доменов, поддоменов и ACME TLS" \
+                         "Сборка единого Caddy + klzgrad/forwardproxy@naive через xcaddy и официальный Go (SHA-256)" \
+                         "Настройка Caddy + NaiveProxy (80/443 TCP; 443 UDP свободен)" \
+                         "Установка Xray-core (SHA-256) + VLESS XHTTP (UDS + vlessenc) + Hysteria 2 (443/UDP + salamander) + BLOCK РФ + автообновление geo-баз" \
+-                        "Установка AmneziaWG 3.1 DKMS (PPA signed-by, MTU 1280, nftables NAT/MSS, kernel/postinst.d сторож)"
+-                    if ui_confirm "Приступить к установке Этапа 5.4?" "Y"; then
++                        "Установка AmneziaWG 3.1 DKMS (PPA signed-by, MTU 1280, nftables NAT/MSS, kernel/postinst.d сторож)" \
++                        "Установка TeleMT (SHA-256, SOCKS5 Xray) + tproxy-server (Go) и переключение Caddy на Telegram Web Proxy"
++                    if ui_confirm "Приступить к установке Этапа 5.5?" "Y"; then
+@@ -174,4 +183,7 @@
+                         caddy_install_and_configure
+                         xray_install_and_configure
+                         amneziawg_install_and_configure
++                        telemt_install_and_configure
++                        state_update_jq '.proxy.status = "installed"'
++                        log_success "main" "Полная установка прокси-инфраструктуры (Этапы 5.1–5.5) успешно завершена."
+                     fi

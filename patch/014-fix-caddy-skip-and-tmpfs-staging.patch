@@ -1,0 +1,69 @@
+--- a/modules/caddy.sh
++++ b/modules/caddy.sh
+@@ -51,7 +51,7 @@
+     local force_rebuild="${1:-0}"
+ 
+     if [[ "$force_rebuild" -ne 1 && -x "$OMEGA_CADDY_BIN" ]]; then
+-        if "$OMEGA_CADDY_BIN" list-modules 2>/dev/null | grep -qx 'http.handlers.forward_proxy'; then
++        if "$OMEGA_CADDY_BIN" list-modules 2>/dev/null | awk '$1 == "http.handlers.forward_proxy" {found=1} END {exit !found}'; then
+             log_info "caddy" "Бинарник Caddy с модулем forward_proxy уже установлен (${OMEGA_CADDY_BIN}) — пропуск сборки."
+             return 0
+         fi
+@@ -152,7 +152,7 @@
+         return 1
+     fi
+ 
+-    if ! "${CADDY_BUILD_DIR}/caddy" list-modules 2>/dev/null | grep -qx 'http.handlers.forward_proxy'; then
++    if ! "${CADDY_BUILD_DIR}/caddy" list-modules 2>/dev/null | awk '$1 == "http.handlers.forward_proxy" {found=1} END {exit !found}'; then
+         _caddy_cleanup_build
+         log_error "caddy" "Собранный бинарник Caddy не содержит модуль http.handlers.forward_proxy!"
+         return 1
+--- a/modules/xray.sh
++++ b/modules/xray.sh
+@@ -3,7 +3,7 @@
+ 
+ _xray_ensure_user_and_dirs() {
+     if ! id -u xray >/dev/null 2>&1; then
+-        useradd --system --home-dir /var/lib/xray --create-home \
++        useradd --system --home-dir /var/lib/xray --no-create-home \
+             --shell /usr/sbin/nologin --user-group xray
+         log_info "xray" "Создан системный пользователь 'xray' (без shell)."
+     fi
+@@ -85,7 +85,8 @@
+     esac
+ 
+     local stage_dir release_json tag zip_url dgst_url expected_sha
+-    stage_dir="$(mktemp -d "${OMEGA_RUN_DIR}/xray-dl.XXXXXX")"
++    mkdir -p "$OMEGA_STATE_DIR"
++    stage_dir="$(mktemp -d "${OMEGA_STATE_DIR}/xray-dl.XXXXXX")"
+     chmod 0700 "$stage_dir"
+ 
+     log_info "xray" "Получение данных о последнем официальном релизе XTLS/Xray-core..."
+@@ -138,7 +139,8 @@
+ xray_download_geodata() {
+     local base_url="https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download"
+     local stage_dir f expected_sha actual_sha
+-    stage_dir="$(mktemp -d "${OMEGA_RUN_DIR}/geodata.XXXXXX")"
++    mkdir -p "$OMEGA_STATE_DIR"
++    stage_dir="$(mktemp -d "${OMEGA_STATE_DIR}/geodata.XXXXXX")"
+     chmod 0700 "$stage_dir"
+ 
+     mkdir -p "$OMEGA_XRAY_ASSET_DIR"
+@@ -164,6 +166,7 @@
+         # Атомарная установка отдельного файла
+         install -m 0644 -o root -g root "${stage_dir}/${f}" "${OMEGA_XRAY_ASSET_DIR}/${f}.new"
+         mv -f "${OMEGA_XRAY_ASSET_DIR}/${f}.new" "${OMEGA_XRAY_ASSET_DIR}/${f}"
++        rm -f "${stage_dir}/${f}" "${stage_dir}/${f}.sha256sum"
+         log_success "xray" "База ${f} проверена по SHA-256 и установлена."
+     done
+ 
+@@ -196,7 +199,8 @@
+     exit 0
+ fi
+ 
+-TMP_DIR="\$(mktemp -d /run/omega-proxy/geodata-upd.XXXXXX)"
++mkdir -p "${OMEGA_STATE_DIR}"
++TMP_DIR="\$(mktemp -d "${OMEGA_STATE_DIR}/geodata-upd.XXXXXX")"
+ chmod 0700 "\$TMP_DIR"
+ cleanup() { rm -rf "\$TMP_DIR"; }
+ trap cleanup EXIT

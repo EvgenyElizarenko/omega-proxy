@@ -1,0 +1,33 @@
+--- a/modules/caddy.sh
++++ b/modules/caddy.sh
+@@ -403,7 +403,14 @@
+ _caddy_open_firewall_ports() {
+     mkdir -p "$OMEGA_NFT_DIR"
+-    cat > "${OMEGA_NFT_DIR}/20-proxy.nft" <<'EOF'
+-# Omega_Proxy — порты фронтенда Caddy (TCP 80/443; UDP 443 зарезервирован под Xray Hysteria 2)
+-tcp dport { 80, 443 } accept
+-EOF
++    local keep_udp443=0
++    if [[ -f "${OMEGA_NFT_DIR}/20-proxy.nft" ]] && grep -Eq '^[[:space:]]*udp dport 443 accept' "${OMEGA_NFT_DIR}/20-proxy.nft"; then
++        keep_udp443=1
++    fi
++    {
++        printf '# Omega_Proxy — порты фронтенда Caddy (TCP 80/443; UDP 443 зарезервирован под Xray Hysteria 2)\n'
++        printf 'tcp dport { 80, 443 } accept\n'
++        if [[ "$keep_udp443" -eq 1 ]]; then
++            printf 'udp dport 443 accept\n'
++        fi
++    } > "${OMEGA_NFT_DIR}/20-proxy.nft"
+     chmod 0640 "${OMEGA_NFT_DIR}/20-proxy.nft"
+@@ -470,8 +477,8 @@
+         return 1
+     fi
+ 
+-    # Проверяем, что 443/UDP остался свободным для Hysteria 2
+-    if tx_verify_udp_port 443; then
+-        tx_rollback "Обнаружен неожиданный захват 443/UDP (должен оставаться свободным для Xray Hysteria 2)"
++    # Проверяем, что именно Caddy не занял 443/UDP (Xray Hysteria 2 может уже слушать 443/UDP)
++    if ss -ulnpH 2>/dev/null | awk '$4 ~ /:443$/ && $0 ~ /"caddy"/ {found=1} END {exit !found}'; then
++        tx_rollback "Caddy неожиданно занял 443/UDP (порт зарезервирован под Xray Hysteria 2)"
+         return 1
+     fi

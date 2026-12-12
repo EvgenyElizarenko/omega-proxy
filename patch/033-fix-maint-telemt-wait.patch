@@ -1,0 +1,50 @@
+--- a/modules/maintenance.sh
++++ b/modules/maintenance.sh
+@@ -412,15 +412,40 @@
+     backup_create "pre-update-telemt" >/dev/null || return 1
+     telemt_install_binary 1 || return 1
+     tproxy_build_binary 1 || return 1
+-    systemctl restart telemt.service tproxy-server.service
+-    sleep 2
+-    if systemctl is-active --quiet telemt.service && systemctl is-active --quiet tproxy-server.service \
+-        && curl -4fsS --max-time 4 "http://${OMEGA_TPROXY_ADMIN:-127.0.0.1:8081}/readyz" >/dev/null 2>&1; then
++
++    systemctl restart telemt.service || true
++    local wait_i telemt_up=0 ready=0 listen_out=""
++    for (( wait_i = 1; wait_i <= 25; wait_i++ )); do
++        listen_out="$(ss -H -tln 2>/dev/null || true)"
++        if systemctl is-active --quiet telemt.service \
++            && grep -Fq '127.0.0.1:2398' <<< "$listen_out"; then
++            telemt_up=1
++            break
++        fi
++        sleep 1
++    done
++
++    if [[ "$telemt_up" -eq 1 ]]; then
++        systemctl restart tproxy-server.service || true
++        for (( wait_i = 1; wait_i <= 15; wait_i++ )); do
++            if systemctl is-active --quiet telemt.service \
++                && systemctl is-active --quiet tproxy-server.service \
++                && curl -4fsS --max-time 3 "http://${OMEGA_TPROXY_ADMIN:-127.0.0.1:8081}/readyz" >/dev/null 2>&1; then
++                ready=1
++                break
++            fi
++            sleep 1
++        done
++    fi
++
++    if [[ "$ready" -eq 1 ]]; then
+         log_success "maintenance" "TeleMT и tproxy-server обновлены и прошли /readyz."
+-    else
+-        log_error "maintenance" "Ошибка запуска telemt.service или tproxy-server.service после обновления!"
+-        return 1
++        return 0
+     fi
++
++    log_error "maintenance" "Ошибка запуска telemt.service или tproxy-server.service после обновления!"
++    journalctl -u telemt.service -u tproxy-server.service -n 20 --no-pager 2>/dev/null | sed 's/^/  /' >&2 || true
++    return 1
+ }
+ 
+ _maint_update_caddy() {

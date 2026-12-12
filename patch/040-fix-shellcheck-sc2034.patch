@@ -1,0 +1,43 @@
+--- a/core/domains.sh
++++ b/core/domains.sh
+@@ -15,6 +15,13 @@
+ OMEGA_SEL_AWG=1
+ OMEGA_SEL_TELEMT=1
+ 
++protocols_reset_selection() {
++    OMEGA_SEL_PROTO_SET=0
++    OMEGA_SEL_NAIVE=1
++    OMEGA_SEL_AWG=1
++    OMEGA_SEL_TELEMT=1
++}
++
+ # Проверка, включён ли протокол (Xray включён всегда; для старых config.json без .protocols — всё включено)
+ protocols_is_enabled() {
+     local proto="$1"
+--- a/modules/reinstall.sh
++++ b/modules/reinstall.sh
+@@ -267,11 +267,11 @@
+ 
+     protocols_select_interactive
+     if ! domains_configure_interactive; then
+-        OMEGA_SEL_PROTO_SET=0
++        protocols_reset_selection
+         _reinstall_offer_rollback "$bak_id" "Настройка доменов"
+         return 1
+     fi
+-    OMEGA_SEL_PROTO_SET=0
++    protocols_reset_selection
+     if ! acme_configure_interactive; then
+         _reinstall_offer_rollback "$bak_id" "Настройка ACME TLS"
+         return 1
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -237,7 +237,7 @@
+                         state_update_jq '.proxy.installed = true | .proxy.status = "installed"'
+                         log_success "main" "Установка выбранных компонентов ${OMEGA_APP_NAME} успешно завершена."
+                     fi
+-                    OMEGA_SEL_PROTO_SET=0
++                    protocols_reset_selection
+                 fi
+                 ui_pause
+                 ;;

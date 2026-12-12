@@ -1,0 +1,103 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -5,3 +5,3 @@
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="0.6.0-stage6"
++readonly OMEGA_VERSION="0.7.0-stage7"
+ readonly OMEGA_SCHEMA_VERSION=1
+@@ -42,3 +42,12 @@
+ readonly OMEGA_TPROXY_LISTEN="127.0.0.1:8080"
+ readonly OMEGA_TPROXY_ADMIN="127.0.0.1:8081"
++readonly OMEGA_PORTAL_USER="omega-portal"
++readonly OMEGA_PORTAL_ETC_DIR="/etc/omega-portal"
++readonly OMEGA_PORTAL_CONF="/etc/omega-portal/portal.json"
++readonly OMEGA_PORTAL_LIB_DIR="/usr/local/libexec/omega-portal"
++readonly OMEGA_PORTAL_BIN="/usr/local/libexec/omega-portal/server.py"
++readonly OMEGA_PORTAL_LOG_DIR="/var/log/omega-portal"
++readonly OMEGA_PORTAL_LOG="/var/log/omega-portal/auth.log"
++readonly OMEGA_PORTAL_SOCK="/run/omega-portal/portal.sock"
++readonly OMEGA_PORTAL_DESIGN_VER="zensical-v2"
+ readonly OMEGA_CADDY_BIN="/usr/local/bin/caddy"
+--- a/core/secrets.sh
++++ b/core/secrets.sh
+@@ -280,3 +280,30 @@
+     secrets_update_jq '.telemt = {secret: $s, base_path: $bp, config_name: $n}' \
+         --arg s "$t_secret" --arg bp "$t_path" --arg n "$t_name"
+ }
++
++# Гарантирует наличие учётных данных и криптосекретов портала авторизации/конфигов
++# shellcheck disable=SC2120
++secrets_ensure_portal() {
++    local p_user="${1:-}"
++    local p_pass="${2:-}"
++    local rotate="${3:-}"
++    secrets_init_vault
++    if [[ "$rotate" != "--rotate" \
++        && -n "$(secrets_get '.portal.user')" \
++        && -n "$(secrets_get '.portal.password')" \
++        && -n "$(secrets_get '.portal.cookie_secret')" \
++        && -n "$(secrets_get '.portal.sub_token')" ]]; then
++        return 0
++    fi
++    [[ -z "$p_user" ]] && p_user="admin"
++    [[ -z "$p_pass" ]] && p_pass="$(secrets_gen_alnum 20)"
++    local c_sec s_tok
++    c_sec="$(openssl rand -hex 32)"
++    s_tok="$(secrets_gen_alnum 32)"
++    secrets_update_jq '.portal = {
++        user: $u,
++        password: $p,
++        cookie_secret: $cs,
++        sub_token: $st
++    }' --arg u "$p_user" --arg p "$p_pass" --arg cs "$c_sec" --arg st "$s_tok"
++}
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -26,3 +26,4 @@
+     "modules/telemt.sh" \
+     "modules/decoys.sh" \
++    "modules/portal.sh" \
+     "modules/init_server.sh"; do
+@@ -63,4 +64,6 @@
+ # shellcheck source=modules/decoys.sh
+ source "${OMEGA_ROOT}/modules/decoys.sh"
++# shellcheck source=modules/portal.sh
++source "${OMEGA_ROOT}/modules/portal.sh"
+ # shellcheck source=modules/init_server.sh
+ source "${OMEGA_ROOT}/modules/init_server.sh"
+@@ -104,7 +107,8 @@
+         if [[ "$(state_get '.proxy.status' '')" == "installed" ]]; then
+-            if [[ "$(state_get '.proxy.components.decoys' '')" == "installed" ]]; then
+-                st_install="${UI_GREEN}[установлено — 5 стеков + 6 заглушек активны]${UI_RESET}"
++            if [[ "$(state_get '.proxy.components.portal' '')" == "installed" \
++                && "$(state_get '.components.decoys.design_version' '')" == "$OMEGA_PORTAL_DESIGN_VER" ]]; then
++                st_install="${UI_GREEN}[установлено — 5 стеков + портал авторизации и конфигов]${UI_RESET}"
+             else
+-                st_install="${UI_CYAN}[Этап 6 — генерация уникальных сайтов-заглушек]${UI_RESET}"
++                st_install="${UI_CYAN}[Этап 7 — единое оформление + портал авторизации и конфигов]${UI_RESET}"
+             fi
+         else
+@@ -164,11 +168,12 @@
+-                    ui_print_plan "Этап 6 — Прокси-инфраструктура Omega_Proxy + Уникальные сайты-заглушки" \
++                    ui_print_plan "Этап 7 — Единый дизайн Zensical + Портал авторизации и конфигураций" \
+                         "Проверка RAM и настройка защищённого /swapfile 2 ГБ (если RAM < 2 ГБ)" \
+                         "Создание контрольной шифрованной резервной копии (age + SHA-256)" \
+                         "Проверка или настройка доменов, поддоменов и ACME TLS" \
+                         "Сборка единого Caddy + klzgrad/forwardproxy@naive через xcaddy и официальный Go (SHA-256)" \
+                         "Настройка Caddy + NaiveProxy (80/443 TCP; 443 UDP свободен)" \
+                         "Установка Xray-core (SHA-256) + VLESS XHTTP (UDS + vlessenc) + Hysteria 2 (443/UDP + salamander) + BLOCK РФ + автообновление geo-баз" \
+                         "Установка AmneziaWG 3.1 DKMS (PPA signed-by, MTU 1280, nftables NAT/MSS, kernel/postinst.d сторож)" \
+                         "Установка TeleMT (SHA-256, SOCKS5 Xray) + tproxy-server (Go) и переключение Caddy на Telegram Web Proxy" \
+-                        "Процедурная генерация 6 уникальных автономных сайтов-заглушек (HTML/CSS/SVG/robots.txt) с проверкой SHA-256"
+-                    if ui_confirm "Приступить к выполнению Этапа 6?" "Y"; then
++                        "Генерация единого оформления Zensical (смена тематики, /policy.html, Unauthorized Access на поддоменах)" \
++                        "Развёртывание портала авторизации (защита от брутфорса + Fail2ban) и панели конфигов/подписок (Unix-сокет)"
++                    if ui_confirm "Приступить к выполнению Этапа 7?" "Y"; then
+@@ -194,5 +199,6 @@
+                         telemt_install_and_configure
+                         decoys_install_and_configure
++                        portal_install_and_configure
+                         state_update_jq '.proxy.installed = true | .proxy.status = "installed"'
+-                        log_success "main" "Полная установка прокси-инфраструктуры и 6 сайтов-заглушек (Этапы 5.1–6) успешно завершена."
++                        log_success "main" "Полная установка прокси-инфраструктуры, сайтов и портала конфигов (Этапы 5.1–7) успешно завершена."
+                     fi

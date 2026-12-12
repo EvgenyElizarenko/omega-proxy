@@ -1,0 +1,67 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -25,6 +25,6 @@
+
+ readonly OMEGA_POSTBOOT_SCRIPT="/usr/local/libexec/omega-proxy-postboot.sh"
+ readonly OMEGA_POSTBOOT_UNIT="/etc/systemd/system/omega-proxy-postboot.service"
+-readonly OMEGA_SSH_DROPIN="/etc/ssh/sshd_config.d/99-omega-hardening.conf"
++readonly OMEGA_SSH_DROPIN="/etc/ssh/sshd_config.d/00-omega-hardening.conf"
+ readonly OMEGA_NFT_CONF="/etc/nftables.conf"
+ readonly OMEGA_NFT_DIR="/etc/nftables.d"
+--- a/modules/init_server.sh
++++ b/modules/init_server.sh
+@@ -430,8 +430,8 @@
+     cat > "$rollback_script" <<EOF
+ #!/usr/bin/env bash
+ set -eu
+-if [ -f "${backup_dir}/99-omega-hardening.conf" ]; then
+-    cp -f "${backup_dir}/99-omega-hardening.conf" "${OMEGA_SSH_DROPIN}"
++if [ -f "${backup_dir}/omega-hardening.conf" ]; then
++    cp -f "${backup_dir}/omega-hardening.conf" "${OMEGA_SSH_DROPIN}"
+ else
+     rm -f "${OMEGA_SSH_DROPIN}"
+ fi
+@@ -492,6 +492,6 @@
+     # Резервное копирование текущего состояния SSH и nftables в RAM
+     INIT_SSH_BACKUP_DIR="$(mktemp -d "${OMEGA_RUN_DIR}/ssh_bak.XXXXXX")"
+     chmod 0700 "$INIT_SSH_BACKUP_DIR"
+-    [[ -f "$OMEGA_SSH_DROPIN" ]] && cp -a "$OMEGA_SSH_DROPIN" "${INIT_SSH_BACKUP_DIR}/99-omega-hardening.conf"
++    [[ -f "$OMEGA_SSH_DROPIN" ]] && cp -a "$OMEGA_SSH_DROPIN" "${INIT_SSH_BACKUP_DIR}/omega-hardening.conf"
+     [[ -f "$OMEGA_NFT_CONF" ]] && cp -a "$OMEGA_NFT_CONF" "${INIT_SSH_BACKUP_DIR}/nftables.conf"
+     [[ -f "${OMEGA_NFT_DIR}/10-ssh.nft" ]] && cp -a "${OMEGA_NFT_DIR}/10-ssh.nft" "${INIT_SSH_BACKUP_DIR}/10-ssh.nft"
+@@ -510,6 +510,7 @@
+     log_success "init" "Firewall nftables активирован (временно открыты порты SSH: ${dual_ports})."
+
+     mkdir -p /etc/ssh/sshd_config.d
++    rm -f /etc/ssh/sshd_config.d/99-omega-hardening.conf
+     cat > "$OMEGA_SSH_DROPIN" <<EOF
+ # Omega_Proxy — переходная конфигурация SSH (проверка нового порта и ключа)
+ Port ${new_port}
+@@ -572,11 +573,21 @@
+     # Верификация итоговых эффективных параметров через sshd -T (п. 4.5)
+-    local eff_cfg
++    local eff_cfg expected_line actual_val key_name
+     eff_cfg="$(sshd -T)"
+     local check_ok=1
+-    grep -qx "port ${new_port}" <<< "$eff_cfg" || check_ok=0
+-    grep -qx "permitrootlogin no" <<< "$eff_cfg" || check_ok=0
+-    grep -qx "passwordauthentication no" <<< "$eff_cfg" || check_ok=0
+-    grep -qx "pubkeyauthentication yes" <<< "$eff_cfg" || check_ok=0
+-    grep -qx "allowtcpforwarding no" <<< "$eff_cfg" || check_ok=0
++    local expected_directives=(
++        "port ${new_port}"
++        "permitrootlogin no"
++        "passwordauthentication no"
++        "pubkeyauthentication yes"
++        "allowtcpforwarding no"
++    )
++    for expected_line in "${expected_directives[@]}"; do
++        if ! grep -qx "$expected_line" <<< "$eff_cfg"; then
++            key_name="${expected_line%% *}"
++            actual_val="$(awk -v k="$key_name" '$1==k {print $0}' <<< "$eff_cfg" | paste -sd ',' -)"
++            log_error "init" "Несоответствие sshd -T: ожидалось '${expected_line}', фактически: '${actual_val:-<пусто>}'."
++            check_ok=0
++        fi
++    done
+
+     if [[ "$check_ok" -ne 1 ]]; then

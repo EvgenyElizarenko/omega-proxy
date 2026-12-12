@@ -1,0 +1,626 @@
+--- a/modules/portal.sh
++++ b/modules/portal.sh
+@@ -407,6 +407,7 @@
+     en_mtproto = bool(en.get("telemt_mtproto", False))
+ 
+     vless_uri = html.escape(c["vless_uri"])
++    vless_grpc_uri = html.escape(c.get("vless_grpc_uri", ""))
+     hy2_uri = html.escape(c["hy2_uri"])
+     naive_uri = html.escape(c.get("naive_uri", ""))
+     naive_json = html.escape(c.get("naive_json", ""))
+@@ -428,54 +429,19 @@
+     mtproto_port = html.escape(str(c.get("telemt_mtproto_port", "")))
+     mtproto_sni = html.escape(c.get("telemt_mtproto_sni", ""))
+ 
+-    tab_btn_naive = '      <button type="button" class="tab-btn" data-tab-target="tab-naive">NaiveProxy</button>\n' if en_naive else ""
++    show_naive = bool(en_naive and naive_uri)
++    show_mieru = bool(en_mieru and (mieru_tcp_uri or mieru_udp_uri or mieru_uri or mieru_json))
++    show_nm = show_naive or show_mieru
++    show_telemt = bool(en_telemt and telemt_tg)
++    show_mtproto = bool(en_mtproto and mtproto_tg)
++    show_tg = show_telemt or show_mtproto
++
++    tab_btn_nm = '      <button type="button" class="tab-btn" data-tab-target="tab-naive-mieru">NaiveProxy / Mieru</button>\n' if show_nm else ""
++    tab_btn_tg = '      <button type="button" class="tab-btn" data-tab-target="tab-telegram">Telegram</button>\n' if show_tg else ""
+     tab_btn_awg = (
+         '      <button type="button" class="tab-btn" data-tab-target="tab-awg">AmneziaWG 3.1</button>\n'
+         '      <button type="button" class="tab-btn" data-tab-target="tab-awg-routing">Amnezia Routing</button>\n'
+     ) if en_awg else ""
+-    tab_btn_telemt = '      <button type="button" class="tab-btn" data-tab-target="tab-telemt">TeleMT Web</button>\n' if en_telemt else ""
+-    tab_btn_mieru = '      <button type="button" class="tab-btn" data-tab-target="tab-mieru">Mieru</button>\n' if en_mieru else ""
+-    tab_btn_mtproto = '      <button type="button" class="tab-btn" data-tab-target="tab-telemt-mtproto">TeleMT MTProto</button>\n' if en_mtproto else ""
+-
+-    sec_mtproto = f"""
+-    <section class="card tab-panel" id="tab-telemt-mtproto">
+-      <h2>TeleMT MTProto Proxy (Fake-TLS ee + Self-SNI-Steal)</h2>
+-      <p class="subtitle">Standalone MTProto proxy isolated from TeleMT Web Proxy. Reuses the TeleMT Web domain via local Self-SNI-Steal.</p>
+-      <div class="sub-card">
+-        <strong>Telegram App Deep Link (<code>tg://proxy</code>)</strong>
+-        <div class="code-box" id="code-mtproto-tg">{mtproto_tg}</div>
+-        <div class="actions-row" style="margin-bottom:0;">
+-          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-mtproto-tg">Copy tg:// Link</button>
+-          <a class="btn btn-secondary btn-sm" href="{mtproto_tg}">Open in Telegram</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/telemt-mtproto" data-qr-title="TeleMT MTProto Proxy">QR</button>
+-        </div>
+-      </div>
+-      <div class="sub-card" style="margin-bottom:0;">
+-        <strong>Web Link (<code>https://t.me/proxy</code>)</strong>
+-        <div class="code-box" id="code-mtproto-tme">{mtproto_tme}</div>
+-        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-mtproto-tme">Copy t.me Link</button>
+-      </div>
+-      <table class="kv-table">
+-        <tr><th>Port</th><td>{mtproto_port}/TCP</td></tr>
+-        <tr><th>Self-SNI-Steal Domain</th><td>{mtproto_sni}</td></tr>
+-        <tr><th>Mode</th><td>Fake-TLS (<code>ee</code>), <code>client_mss=tspu/1400</code></td></tr>
+-      </table>
+-    </section>
+-""" if en_mtproto else ""
+-
+-    sec_naive = f"""
+-    <section class="card tab-panel" id="tab-naive">
+-      <h2>NaiveProxy (HTTP/2 ForwardProxy)</h2>
+-      <div class="code-box" id="code-naive">{naive_uri}</div>
+-      <div class="actions-row">
+-        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-naive">Copy URI</button>
+-        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/naive" data-qr-title="NaiveProxy">QR</button>
+-      </div>
+-      <strong>Desktop Client config.json</strong>
+-      <div class="code-box" id="code-naive-json">{naive_json}</div>
+-      <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-naive-json">Copy JSON</button>
+-    </section>
+-""" if en_naive else ""
+ 
+     sec_awg = f"""
+     <section class="card tab-panel" id="tab-awg">
+@@ -541,77 +507,127 @@
+     </section>
+ """ if en_awg else ""
+ 
+-    sec_telemt = f"""
+-    <section class="card tab-panel" id="tab-telemt">
+-      <h2>TeleMT Telegram WEB Proxy</h2>
+-      <div class="sub-card">
+-        <strong>Telegram Deep Link (tg://webproxy)</strong>
+-        <div class="code-box" id="code-tg">{telemt_tg}</div>
+-        <div class="actions-row" style="margin-bottom:0;">
+-          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-tg">Copy tg:// Link</button>
+-          <a class="btn btn-secondary btn-sm" href="{telemt_tg}">Open in Telegram</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/telemt" data-qr-title="Telegram WEB Proxy">QR</button>
++    nm_blocks = []
++    if show_naive:
++        nm_blocks.append(f"""      <div class="sub-card">
++        <strong>NaiveProxy</strong>
++        <div class="code-box" id="code-naive">{naive_uri}</div>
++        <div class="actions-row">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-naive">Copy URI</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/naive" data-qr-title="NaiveProxy">QR</button>
+         </div>
+-      </div>
+-      <div class="sub-card" style="margin-bottom:0;">
+-        <strong>Web Link (https://t.me/webproxy)</strong>
+-        <div class="code-box" id="code-tme">{telemt_tme}</div>
+-        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-tme">Copy t.me Link</button>
+-      </div>
+-      <table class="kv-table">
+-        <tr><th>Server / Path</th><td>{telemt_srv_path}</td></tr>
+-        <tr><th>Encoded Secret</th><td>{telemt_enc_sec}</td></tr>
+-      </table>
+-    </section>
+-""" if en_telemt else ""
++        <strong><code>config.json</code></strong>
++        <div class="code-box" id="code-naive-json">{naive_json}</div>
++        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-naive-json">Copy JSON</button>
++      </div>""")
+ 
+-    mieru_cards = []
+-    if mieru_tcp_uri:
+-        mieru_cards.append(f"""      <div class="sub-card">
+-        <strong>Mieru TCP — <code>Omega-Mieru-TCP</code></strong>
++    if show_mieru:
++        mieru_links = []
++        if mieru_tcp_uri:
++            mieru_links.append(f"""        <div style="margin-top:8px;"><strong>Mieru TCP</strong> (<code>Omega-Mieru-TCP</code>)</div>
+         <div class="code-box" id="code-mieru-tcp">{mieru_tcp_uri}</div>
+-        <div class="actions-row" style="margin-bottom:0;">
++        <div class="actions-row">
+           <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-mieru-tcp">Copy TCP Link</button>
+           <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/mieru-tcp" data-qr-title="Omega-Mieru-TCP">QR</button>
+-        </div>
+-      </div>""")
+-    if mieru_udp_uri:
+-        mieru_cards.append(f"""      <div class="sub-card">
+-        <strong>Mieru UDP — <code>Omega-Mieru-UDP</code></strong>
++        </div>""")
++        if mieru_udp_uri:
++            mieru_links.append(f"""        <div style="margin-top:8px;"><strong>Mieru UDP</strong> (<code>Omega-Mieru-UDP</code>)</div>
+         <div class="code-box" id="code-mieru-udp">{mieru_udp_uri}</div>
+-        <div class="actions-row" style="margin-bottom:0;">
++        <div class="actions-row">
+           <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-mieru-udp">Copy UDP Link</button>
+           <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/mieru-udp" data-qr-title="Omega-Mieru-UDP">QR</button>
+-        </div>
+-      </div>""")
+-    if not mieru_cards and mieru_uri:
+-        mieru_cards.append(f"""      <div class="sub-card">
+-        <strong>Simple Share Link (<code>mierus://</code>)</strong>
++        </div>""")
++        if not mieru_links and mieru_uri:
++            mieru_links.append(f"""        <div style="margin-top:8px;"><code>mierus://</code></div>
+         <div class="code-box" id="code-mieru-uri">{mieru_uri}</div>
+-        <div class="actions-row" style="margin-bottom:0;">
++        <div class="actions-row">
+           <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-mieru-uri">Copy mierus:// Link</button>
+-          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/mieru" data-qr-title="Mieru Share Link">QR</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/mieru" data-qr-title="Mieru">QR</button>
++        </div>""")
++        mieru_links_html = "\n".join(mieru_links)
++        nm_blocks.append(f"""      <div class="sub-card" style="margin-bottom:0;">
++        <strong>Mieru</strong>
++{mieru_links_html}
++        <strong><code>client_config.json</code></strong>
++        <div class="code-box" id="code-mieru-json">{mieru_json}</div>
++        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-mieru-json">Copy JSON</button>
++        <table class="kv-table">
++          <tr><th>Transport</th><td>{mieru_tr}</td></tr>
++          <tr><th>Ports</th><td>{mieru_ports}</td></tr>
++          <tr><th>Egress</th><td>{mieru_egress}</td></tr>
++        </table>
++      </div>""")
++
++    nm_blocks_html = "\n".join(nm_blocks)
++    sec_nm = f"""
++    <section class="card tab-panel" id="tab-naive-mieru">
++      <h2>NaiveProxy / Mieru</h2>
++{nm_blocks_html}
++    </section>
++""" if show_nm else ""
++
++    tg_blocks = []
++    if show_telemt:
++        tg_blocks.append(f"""      <div class="sub-card">
++        <strong>TeleMT Web</strong>
++        <div style="margin-top:8px;"><code>tg://webproxy</code></div>
++        <div class="code-box" id="code-tg">{telemt_tg}</div>
++        <div class="actions-row">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-tg">Copy tg:// Link</button>
++          <a class="btn btn-secondary btn-sm" href="{telemt_tg}">Open in Telegram</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/telemt" data-qr-title="TeleMT Web">QR</button>
+         </div>
++        <div><code>https://t.me/webproxy</code></div>
++        <div class="code-box" id="code-tme">{telemt_tme}</div>
++        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-tme">Copy t.me Link</button>
++        <table class="kv-table">
++          <tr><th>Server / Path</th><td>{telemt_srv_path}</td></tr>
++          <tr><th>Encoded Secret</th><td>{telemt_enc_sec}</td></tr>
++        </table>
+       </div>""")
+-    mieru_cards_html = "\n".join(mieru_cards)
+ 
+-    sec_mieru = f"""
+-    <section class="card tab-panel" id="tab-mieru">
+-      <h2>Mieru Proxy (XChaCha20-Poly1305)</h2>
+-      <p class="subtitle">Named TCP/UDP share links are included in the Karing subscription. Ensure system clock synchronization (NTP) on the client device.</p>
+-{mieru_cards_html}
+-      <div class="sub-card" style="margin-bottom:0;">
+-        <strong>Official Mieru Client <code>client_config.json</code></strong>
+-        <div class="code-box" id="code-mieru-json">{mieru_json}</div>
+-        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-mieru-json">Copy JSON</button>
+-      </div>
+-      <table class="kv-table">
+-        <tr><th>Transport</th><td>{mieru_tr}</td></tr>
+-        <tr><th>Ports</th><td>{mieru_ports}</td></tr>
+-        <tr><th>Server Egress</th><td>{mieru_egress}</td></tr>
+-      </table>
++    if show_mtproto:
++        tg_blocks.append(f"""      <div class="sub-card" style="margin-bottom:0;">
++        <strong>TeleMT MTProto</strong>
++        <div style="margin-top:8px;"><code>tg://proxy</code></div>
++        <div class="code-box" id="code-mtproto-tg">{mtproto_tg}</div>
++        <div class="actions-row">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-mtproto-tg">Copy tg:// Link</button>
++          <a class="btn btn-secondary btn-sm" href="{mtproto_tg}">Open in Telegram</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/telemt-mtproto" data-qr-title="TeleMT MTProto">QR</button>
++        </div>
++        <div><code>https://t.me/proxy</code></div>
++        <div class="code-box" id="code-mtproto-tme">{mtproto_tme}</div>
++        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-mtproto-tme">Copy t.me Link</button>
++        <table class="kv-table">
++          <tr><th>Port</th><td>{mtproto_port}/TCP</td></tr>
++          <tr><th>SNI</th><td>{mtproto_sni}</td></tr>
++          <tr><th>Mode</th><td><code>ee</code></td></tr>
++        </table>
++      </div>""")
++
++    tg_blocks_html = "\n".join(tg_blocks)
++    sec_tg = f"""
++    <section class="card tab-panel" id="tab-telegram">
++      <h2>Telegram</h2>
++{tg_blocks_html}
+     </section>
+-""" if en_mieru else ""
++""" if show_tg else ""
++
++    grpc_card_html = f"""      <div class="sub-card">
++        <strong>VLESS gRPC</strong>
++        <div class="code-box" id="code-vless-grpc">{vless_grpc_uri}</div>
++        <div class="actions-row">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-vless-grpc">Copy URI</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/vless-grpc" data-qr-title="VLESS gRPC">QR</button>
++        </div>
++        <table class="kv-table">
++          <tr><th>Host / SNI</th><td>{html.escape(c["xhttp_domain"])}</td></tr>
++          <tr><th>Port</th><td>443 / TCP</td></tr>
++          <tr><th>Mode / FP</th><td>gun &middot; fp={xhttp_fp}</td></tr>
++        </table>
++      </div>
++""" if vless_grpc_uri else ""
+ 
+     page = f"""<!DOCTYPE html>
+ <html lang="en">
+@@ -651,72 +667,70 @@
+ 
+     <div class="tabs-bar" role="tablist">
+       <button type="button" class="tab-btn active" data-tab-target="tab-subs">Subscriptions (HAPP / Karing)</button>
+-      <button type="button" class="tab-btn" data-tab-target="tab-vless">VLESS XHTTP</button>
+-      <button type="button" class="tab-btn" data-tab-target="tab-hy2">Hysteria 2</button>
+-{tab_btn_naive}{tab_btn_awg}{tab_btn_telemt}{tab_btn_mtproto}{tab_btn_mieru}    </div>
++      <button type="button" class="tab-btn" data-tab-target="tab-xray">XRAY</button>
++{tab_btn_nm}{tab_btn_tg}{tab_btn_awg}    </div>
+ 
+     <section class="card tab-panel active" id="tab-subs">
+-      <h2>Client Subscriptions &amp; Routing</h2>
+-      <p class="subtitle">HAPP subscription is delivered in full Xray JSON format with built-in routing (RU &amp; LAN direct, torrents &amp; ads blocked, global traffic proxied; XHTTP <code>mode: stream-up</code>, <code>fingerprint: {xhttp_fp}</code>).</p>
++      <h2>Subscriptions (HAPP / Karing)</h2>
+ 
+       <div class="sub-card">
+-        <strong>HAPP Deep Link (JSON Subscription + Routing)</strong>
++        <strong>HAPP</strong>
+         <div class="code-box" id="code-happ">{happ_url}</div>
+         <div class="actions-row">
+           <a class="btn btn-primary btn-sm" href="{happ_url}">Import in HAPP</a>
+           <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-happ">Copy HAPP Link</button>
+           <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-happ-json-url">Copy JSON URL</button>
+-          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/happ" data-qr-title="HAPP Subscription (JSON + Routing)">QR</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/happ" data-qr-title="HAPP">QR</button>
+           <a class="btn btn-secondary btn-sm" href="https://www.happ.su/main" target="_blank" rel="noopener noreferrer">Download App</a>
+         </div>
+-        <div class="subtitle" style="margin:6px 0 4px;font-size:0.82rem;">Direct JSON Subscription URL:</div>
++        <div style="margin:6px 0 4px;font-size:0.82rem;">JSON URL</div>
+         <div class="code-box" id="code-happ-json-url" style="margin-bottom:0;">{happ_sub_url}</div>
+       </div>
+ 
+       <div class="sub-card" style="margin-bottom:0;">
+-        <strong>Karing Deep Link</strong>
++        <strong>Karing</strong>
+         <div class="code-box" id="code-karing">{karing_url}</div>
+         <div class="actions-row">
+           <a class="btn btn-primary btn-sm" href="{karing_url}">Import in Karing</a>
+           <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-karing">Copy Karing Link</button>
+           <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-karing-url">Copy Sub URL</button>
+-          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/karing" data-qr-title="Karing Subscription">QR</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/karing" data-qr-title="Karing">QR</button>
+           <a class="btn btn-secondary btn-sm" href="https://karing.app/download" target="_blank" rel="noopener noreferrer">Download App</a>
+         </div>
+-        <div class="subtitle" style="margin:6px 0 4px;font-size:0.82rem;">Direct Base64 Subscription URL:</div>
++        <div style="margin:6px 0 4px;font-size:0.82rem;">Base64 URL</div>
+         <div class="code-box" id="code-karing-url" style="margin-bottom:0;">{karing_sub_url}</div>
+       </div>
+     </section>
+ 
+-    <section class="card tab-panel" id="tab-vless">
+-      <h2>VLESS XHTTP + ML-KEM Encryption</h2>
+-      <div class="code-box" id="code-vless">{vless_uri}</div>
+-      <div class="actions-row">
+-        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-vless">Copy URI</button>
+-        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/vless" data-qr-title="VLESS XHTTP (stream-up)">QR</button>
++    <section class="card tab-panel" id="tab-xray">
++      <h2>XRAY</h2>
++      <div class="sub-card">
++        <strong>VLESS XHTTP</strong>
++        <div class="code-box" id="code-vless">{vless_uri}</div>
++        <div class="actions-row">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-vless">Copy URI</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/vless" data-qr-title="VLESS XHTTP">QR</button>
++        </div>
++        <table class="kv-table">
++          <tr><th>Host / SNI</th><td>{html.escape(c["xhttp_domain"])}</td></tr>
++          <tr><th>Port</th><td>443 / TCP</td></tr>
++          <tr><th>Mode / FP</th><td>stream-up &middot; fp={xhttp_fp}</td></tr>
++        </table>
+       </div>
+-      <table class="kv-table">
+-        <tr><th>Host / SNI</th><td>{html.escape(c["xhttp_domain"])}</td></tr>
+-        <tr><th>Port</th><td>443 / TCP (HTTP/2 Caddy UDS)</td></tr>
+-        <tr><th>Mode / FP</th><td>mode=stream-up &middot; fp={xhttp_fp}</td></tr>
+-        <tr><th>Transport</th><td>XHTTP + VLESS Encryption (mlkem768x25519plus)</td></tr>
+-      </table>
+-    </section>
+-
+-    <section class="card tab-panel" id="tab-hy2">
+-      <h2>Hysteria 2 + Salamander Obfuscation</h2>
+-      <div class="code-box" id="code-hy2">{hy2_uri}</div>
+-      <div class="actions-row">
+-        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-hy2">Copy URI</button>
+-        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/hy2" data-qr-title="Hysteria 2 + Salamander">QR</button>
++{grpc_card_html}      <div class="sub-card" style="margin-bottom:0;">
++        <strong>Hysteria 2</strong>
++        <div class="code-box" id="code-hy2">{hy2_uri}</div>
++        <div class="actions-row">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-hy2">Copy URI</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/hy2" data-qr-title="Hysteria 2">QR</button>
++        </div>
++        <table class="kv-table">
++          <tr><th>Host / SNI</th><td>{html.escape(c["hy2_domain"])}</td></tr>
++          <tr><th>Port</th><td>443 / UDP</td></tr>
++        </table>
+       </div>
+-      <table class="kv-table">
+-        <tr><th>Host / SNI</th><td>{html.escape(c["hy2_domain"])}</td></tr>
+-        <tr><th>Port</th><td>443 / UDP</td></tr>
+-        <tr><th>Obfuscation</th><td>Salamander + BBR congestion control</td></tr>
+-      </table>
+     </section>
+-{sec_naive}{sec_awg}{sec_telemt}{sec_mtproto}{sec_mieru}  </main>
++{sec_nm}{sec_tg}{sec_awg}  </main>
+ 
+   <div class="modal-backdrop" id="qrModal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+     <div class="modal-box">
+@@ -1051,8 +1065,10 @@
+ portal_d = roles["portal"]
+ 
+ xhttp_sec = sec.get("xhttp") or sec.get("xray") or {}
++grpc_sec = sec.get("grpc") or {}
+ xhttp_uuid = xhttp_sec.get("uuid") or ""
+ xhttp_path = (xhttp_sec.get("path") or "").lstrip("/")
++grpc_svc = (grpc_sec.get("service_name") or "").lstrip("/")
+ xhttp_fp = (
+     (sec.get("xray_client") or {}).get("fingerprint")
+     or xhttp_sec.get("fingerprint")
+@@ -1072,18 +1088,25 @@
+ for inb in xcfg.get("inbounds", []):
+     tag = str(inb.get("tag", "")).lower()
+     proto = str(inb.get("protocol", "")).lower()
+-    if proto == "vless" or "xhttp" in tag:
++    ss = inb.get("streamSettings") or {}
++    net = str(ss.get("network", "")).lower()
++    if proto == "vless":
+         clients = (inb.get("settings") or {}).get("clients") or []
+         if not xhttp_uuid and clients:
+             xhttp_uuid = clients[0].get("id", "")
+-        xp = ((inb.get("streamSettings") or {}).get("xhttpSettings") or {}).get("path", "")
+-        if not xhttp_path and xp:
+-            xhttp_path = xp.lstrip("/")
++        if net == "xhttp" or "xhttp" in tag:
++            xp = (ss.get("xhttpSettings") or {}).get("path", "")
++            if not xhttp_path and xp:
++                xhttp_path = xp.lstrip("/")
++        elif net == "grpc" or "grpc" in tag:
++            gs = (ss.get("grpcSettings") or {}).get("serviceName", "")
++            if not grpc_svc and gs:
++                grpc_svc = gs.lstrip("/")
+     if proto == "hysteria" or "hysteria" in tag:
+         clients = (inb.get("settings") or {}).get("clients") or []
+         if not hy2_auth and clients:
+             hy2_auth = clients[0].get("auth", "")
+-        fm = ((inb.get("streamSettings") or {}).get("finalmask") or {}).get("udp") or []
++        fm = (ss.get("finalmask") or {}).get("udp") or []
+         for item in fm:
+             if item.get("type") == "salamander" and not hy2_salamander:
+                 hy2_salamander = (item.get("settings") or {}).get("password", "")
+@@ -1120,10 +1143,16 @@
+         ("telemt_mtproto.port", mtproto_sec.get("port")),
+     ])
+ if en_mieru:
++    m_port_chk = (
++        mieru_sec.get("tcp_port_range")
++        or mieru_sec.get("udp_port_range")
++        or mieru_sec.get("tcp_port")
++        or mieru_sec.get("udp_port")
++    )
+     required_items.extend([
+         ("mieru.user", mieru_sec.get("user")),
+         ("mieru.password", mieru_sec.get("password")),
+-        ("mieru.port", mieru_sec.get("tcp_port") or mieru_sec.get("udp_port")),
++        ("mieru.port", m_port_chk),
+     ])
+ for name, val in required_items:
+     if not val:
+@@ -1138,6 +1167,15 @@
+     f"?encryption={q_enc}&security=tls&sni={xhttp_d}&fp={q_fp}&type=xhttp&path={q_path}&mode=stream-up"
+     f"#Omega-VLESS-XHTTP"
+ )
++if grpc_svc:
++    q_gsvc = urllib.parse.quote(grpc_svc, safe="")
++    vless_grpc_uri = (
++        f"vless://{xhttp_uuid}@{xhttp_d}:443"
++        f"?encryption={q_enc}&security=tls&sni={xhttp_d}&fp={q_fp}&alpn=h2&type=grpc&serviceName={q_gsvc}&mode=gun"
++        f"#Omega-VLESS-gRPC"
++    )
++else:
++    vless_grpc_uri = ""
+ 
+ q_sal = urllib.parse.quote(hy2_salamander, safe="")
+ q_hy_auth = urllib.parse.quote(hy2_auth, safe="")
+@@ -1344,8 +1382,41 @@
+ 
+ happ_profiles = [
+     make_happ_profile("Omega VLESS XHTTP", vless_xhttp_outbound),
+-    make_happ_profile("Omega Hysteria 2", hy2_outbound),
+ ]
++if grpc_svc:
++    vless_grpc_outbound = {
++        "tag": "proxy",
++        "protocol": "vless",
++        "settings": {
++            "vnext": [
++                {
++                    "address": xhttp_d,
++                    "port": 443,
++                    "users": [
++                        {
++                            "id": xhttp_uuid,
++                            "encryption": vless_enc,
++                        }
++                    ],
++                }
++            ]
++        },
++        "streamSettings": {
++            "network": "grpc",
++            "security": "tls",
++            "tlsSettings": {
++                "serverName": xhttp_d,
++                "fingerprint": xhttp_fp,
++                "alpn": ["h2"],
++            },
++            "grpcSettings": {
++                "serviceName": grpc_svc,
++                "multiMode": False,
++            },
++        },
++    }
++    happ_profiles.append(make_happ_profile("Omega VLESS gRPC", vless_grpc_outbound))
++happ_profiles.append(make_happ_profile("Omega Hysteria 2", hy2_outbound))
+ happ_sub_json = json.dumps(happ_profiles, ensure_ascii=False, indent=2)
+ 
+ # 3. Ссылки подписок HAPP (JSON) и Karing (Base64 URI)
+@@ -1357,8 +1428,14 @@
+     m_user = str(mieru_sec.get("user") or "")
+     m_pass = str(mieru_sec.get("password") or "")
+     m_tr = str(mieru_sec.get("transport") or "TCP+UDP")
+-    m_tcp = mieru_sec.get("tcp_port")
+-    m_udp = mieru_sec.get("udp_port")
++    m_tcp_raw = mieru_sec.get("tcp_port_range")
++    if m_tcp_raw in (None, "", "null"):
++        m_tcp_raw = mieru_sec.get("tcp_port")
++    m_udp_raw = mieru_sec.get("udp_port_range")
++    if m_udp_raw in (None, "", "null"):
++        m_udp_raw = mieru_sec.get("udp_port")
++    m_tcp = "" if m_tcp_raw in (None, "", "null") else str(m_tcp_raw).strip()
++    m_udp = "" if m_udp_raw in (None, "", "null") else str(m_udp_raw).strip()
+     m_mtu = int(mieru_sec.get("mtu") or 1400)
+     m_egress = str(mieru_sec.get("egress_mode") or "direct")
+ 
+@@ -1371,13 +1448,15 @@
+     mieru_karing_uris = []
+ 
+     if m_tcp and m_tr in ("TCP+UDP", "TCP"):
+-        p_tcp = int(m_tcp)
+-        m_bindings.append({"port": p_tcp, "protocol": "TCP"})
+-        m_ports_list.append(f"{p_tcp}/TCP")
++        if "-" in m_tcp:
++            m_bindings.append({"portRange": m_tcp, "protocol": "TCP"})
++        else:
++            m_bindings.append({"port": int(m_tcp), "protocol": "TCP"})
++        m_ports_list.append(f"{m_tcp}/TCP")
+         qs_tcp = urllib.parse.urlencode([
+             ("mtu", str(m_mtu)),
+             ("multiplexing", "MULTIPLEXING_LOW"),
+-            ("port", str(p_tcp)),
++            ("port", m_tcp),
+             ("profile", "Omega-Mieru-TCP"),
+             ("protocol", "TCP"),
+         ])
+@@ -1385,13 +1464,15 @@
+         mieru_karing_uris.append(mieru_tcp_uri)
+ 
+     if m_udp and m_tr in ("TCP+UDP", "UDP"):
+-        p_udp = int(m_udp)
+-        m_bindings.append({"port": p_udp, "protocol": "UDP"})
+-        m_ports_list.append(f"{p_udp}/UDP")
++        if "-" in m_udp:
++            m_bindings.append({"portRange": m_udp, "protocol": "UDP"})
++        else:
++            m_bindings.append({"port": int(m_udp), "protocol": "UDP"})
++        m_ports_list.append(f"{m_udp}/UDP")
+         qs_udp = urllib.parse.urlencode([
+             ("mtu", str(m_mtu)),
+             ("multiplexing", "MULTIPLEXING_LOW"),
+-            ("port", str(p_udp)),
++            ("port", m_udp),
+             ("profile", "Omega-Mieru-UDP"),
+             ("protocol", "UDP"),
+         ])
+@@ -1430,7 +1511,9 @@
+     mieru_ports_str = ""
+ 
+ karing_uris = (
+-    [vless_uri, hy2_uri]
++    [vless_uri]
++    + ([vless_grpc_uri] if vless_grpc_uri else [])
++    + [hy2_uri]
+     + ([naive_uri] if en_naive and naive_uri else [])
+     + (mieru_karing_uris if en_mieru else [])
+ )
+@@ -1601,6 +1684,8 @@
+     "vless": vless_uri,
+     "hy2": hy2_uri,
+ }
++if vless_grpc_uri:
++    qr_targets["vless-grpc"] = vless_grpc_uri
+ if en_naive and naive_uri:
+     qr_targets["naive"] = naive_uri
+ if en_telemt and telemt_tg_url:
+@@ -1645,6 +1730,8 @@
+         "karing_sub_b64": karing_sub_b64,
+         "sub_filename": f"{telemt_sec.get('config_name', 'subscription')}.txt",
+         "vless_uri": vless_uri,
++        "vless_grpc_uri": vless_grpc_uri,
++        "grpc_service_name": grpc_svc,
+         "hy2_uri": hy2_uri,
+         "naive_uri": naive_uri,
+         "naive_json": naive_json,
+--- a/docs/TELEMT_MTPROTO.md
++++ b/docs/TELEMT_MTPROTO.md
+@@ -1,4 +1,4 @@
+-# TeleMT Standalone MTProto Proxy в Omega_Proxy (v1.0.0-rc4)
++# TeleMT Standalone MTProto Proxy в Omega_Proxy (v1.0.0-rc5)
+ 
+ ## Назначение и изоляция
+ 
+@@ -26,8 +26,9 @@
+ 
+ ## Управление и ссылки доступа
+ 
+-* Автономное меню: **Пункт 3 (Обслуживание) -> 9 (Управление TeleMT MTProto)**.
+-* Веб-портал: отдельная вкладка **TeleMT MTProto** с `tg://proxy`, `https://t.me/proxy` и QR-кодом `/api/qr/telemt-mtproto` (вкладка `TeleMT Web`, подписки `HAPP` и `Karing` не изменяются).
++* Сценарий установки: интерактивный запрос на установку обычного TeleMT MTProto (`[y/N]`, отказ по умолчанию) выводится **исключительно** во время установки **TeleMT Web Proxy**; при уже установленном сервисе повторный запрос не задаётся.
++* Автономное меню: **Пункт 3 (Обслуживание) -> 9 (Управление TeleMT MTProto)** (ручная установка, старт/стоп/рестарт, обновление бинарника, ротация `ee`, переустановка, бэкап/восстановление и изолированное удаление сохранены).
++* Веб-портал: отображается как самостоятельный вариант **TeleMT MTProto** внутри раздела **Telegram** (`tg://proxy`, `https://t.me/proxy`, QR `/api/qr/telemt-mtproto`); подписки `HAPP` и `Karing` не затрагиваются.
+ 
+ ## Диагностика и восстановление
+ 
+--- /dev/null
++++ b/docs/VLESS_GRPC.md
+@@ -0,0 +1,31 @@
++# VLESS gRPC в Omega_Proxy (v1.0.0-rc5)
++
++## 1. Архитектура совместной работы XHTTP и gRPC
++
++Начиная с версии **1.0.0-rc5**, в Xray одновременно работают два независимых VLESS-транспорта на одном и том же домене (`.domains.roles.xhttp`):
++
++| Параметр | VLESS XHTTP | VLESS gRPC |
++| :--- | :--- | :--- |
++| Inbound-тег в Xray | `vsXHTTPtls` | `vsGRPCtls` |
++| Unix-сокет (`0660 xray:xray`) | `/run/xray/xhttp.sock` | `/run/xray/grpc.sock` |
++| Домен и внешний порт | `.domains.roles.xhttp` (`443/TCP`) | `.domains.roles.xhttp` (`443/TCP`) |
++| UUID и VLESS Encryption | `.xhttp.uuid` + ML-KEM-768+X25519 | Общие `.xhttp.uuid` + ML-KEM-768+X25519 |
++| Идентификатор маршрута | `.xhttp.path` (25 символов CSPRNG) | `.grpc.service_name` (25 символов CSPRNG) |
++| Маршрут Caddy (`10-xhttp.caddy`) | `@xhttp` (`path /<path>`) | `@grpc` (`path /<serviceName>/*` + `Content-Type: application/grpc*`) |
++| Внешний TLS / HTTP | Caddy TLS 1.2/1.3 + `h2` (`h2c` к UDS) | Caddy TLS 1.2/1.3 + `h2` (`h2c` к UDS) |
++
++Глобальный `/etc/caddy/Caddyfile`, правила `nftables`, маршрутизация Xray (`BLOCK РФ`) и существующий inbound `vsXHTTPtls` не изменяются.
++
++## 2. Клиентские ссылки, подписки и ротация
++
++- **Портал конфигураций:** отображается в разделе **XRAY** отдельной карточкой **VLESS gRPC** с кнопкой копирования URI и QR-кодом `/api/qr/vless-grpc`.
++- **Подписка HAPP (JSON):** добавлен профиль **Omega VLESS gRPC** (`network: "grpc"`, `multiMode: false`, `alpn: ["h2"]`) с едиными правилами маршрутизации.
++- **Подписка Karing (Base64):** добавлена запись `#Omega-VLESS-gRPC` с сохранением `#Omega-VLESS-XHTTP`, `#Omega-Hysteria2`, NaiveProxy и Mieru.
++- **Ротация ключей:** `Пункт 3 -> 3 -> 2` (или полная ротация `8`) ротирует одновременно UUID, `xhttp.path`, `grpc.service_name` и ключи ML-KEM с синхронизацией Caddy, Xray и портала.
++
++## 3. Диагностика
++
++    ls -la /run/xray/xhttp.sock /run/xray/grpc.sock
++    /usr/local/bin/xray run -test -c /etc/xray/config.json
++    /usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
++    systemctl status xray.service caddy.service

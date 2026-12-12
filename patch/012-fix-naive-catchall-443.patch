@@ -1,0 +1,37 @@
+--- a/modules/caddy.sh
++++ b/modules/caddy.sh
+@@ -338,13 +338,28 @@
+ ${naive_d} {
+     import omega_tls
+     import omega_sec_headers
+-    forward_proxy {
+-        basic_auth ${naive_user} ${naive_pass}
+-        hide_ip
+-        hide_via
+-        probe_resistance
+-    }
+     root * ${OMEGA_WWW_DIR}/${naive_d}
+     file_server
+ }
++
++https:// {
++$(if [[ "$acme_mode" == "dns01" ]]; then printf '    import omega_tls\n'; fi)
++    import omega_sec_headers
++    @naive_sni expression {http.request.tls.server_name} == '${naive_d}'
++    handle @naive_sni {
++        route {
++            forward_proxy {
++                basic_auth ${naive_user} ${naive_pass}
++                hide_ip
++                hide_via
++                probe_resistance
++            }
++            root * ${OMEGA_WWW_DIR}/${naive_d}
++            file_server
++        }
++    }
++    handle {
++        abort
++    }
++}
+ EOF

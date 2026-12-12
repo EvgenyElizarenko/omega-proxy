@@ -1,0 +1,1231 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,7 +3,7 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="0.7.0-stage7"
++readonly OMEGA_VERSION="0.7.2-stage7"
+ readonly OMEGA_SCHEMA_VERSION=1
+ 
+ readonly OMEGA_ETC_DIR="/etc/omega-proxy"
+@@ -53,7 +53,7 @@
+ readonly OMEGA_PORTAL_LOG_DIR="/var/log/omega-portal"
+ readonly OMEGA_PORTAL_LOG="/var/log/omega-portal/auth.log"
+ readonly OMEGA_PORTAL_SOCK="/run/omega-portal/portal.sock"
+-readonly OMEGA_PORTAL_DESIGN_VER="zensical-v2"
++readonly OMEGA_PORTAL_DESIGN_VER="zensical-v2.1"
+ readonly OMEGA_CADDY_BIN="/usr/local/bin/caddy"
+ readonly OMEGA_CADDY_ETC_DIR="/etc/caddy"
+ readonly OMEGA_CADDY_CONF_DIR="/etc/caddy/conf.d"
+--- a/core/secrets.sh
++++ b/core/secrets.sh
+@@ -237,7 +237,7 @@
+     h3_s="$(_secrets_rand_int 1050000000 1400000000)"; h3_e=$(( h3_s + $(_secrets_rand_int 5000 45000) ))
+     h4_s="$(_secrets_rand_int 1550000000 1900000000)"; h4_e=$(( h4_s + $(_secrets_rand_int 5000 45000) ))
+ 
+-    local i1_pkt="<b 0xc000000001><r 32><t><r 24>"
++    local i1_pkt="<b 0xc700000001><r 32>"
+ 
+     secrets_update_jq '.amneziawg = {
+         port: ($port | tonumber),
+--- a/modules/xray.sh
++++ b/modules/xray.sh
+@@ -610,7 +610,59 @@
+ }
+ 
+ # Полная транзакционная установка и запуск Xray-core
++# Выбор uTLS fingerprint для клиентских конфигураций VLESS XHTTP (полный список Xray-core, по умолчанию firefox)
++_xray_choose_fingerprint() {
++    secrets_init_vault
++    local existing_fp
++    existing_fp="$(secrets_get '.xray_client.fingerprint')"
++    if [[ -n "$existing_fp" ]]; then
++        log_info "xray" "Используется сохранённый uTLS fingerprint клиента: ${existing_fp}."
++        return 0
++    fi
++
++    printf '\n%bВыбор uTLS fingerprint для клиентских конфигураций Xray (VLESS XHTTP)%b\n' "$UI_BOLD" "$UI_RESET" >&2
++    printf '  %b1)%b firefox     (по умолчанию — Mozilla Firefox)\n' "$UI_CYAN" "$UI_RESET" >&2
++    printf '  %b2)%b chrome      (Google Chrome)\n' "$UI_CYAN" "$UI_RESET" >&2
++    printf '  %b3)%b safari      (Apple Safari)\n' "$UI_CYAN" "$UI_RESET" >&2
++    printf '  %b4)%b ios         (Apple iOS)\n' "$UI_CYAN" "$UI_RESET" >&2
++    printf '  %b5)%b android     (Android)\n' "$UI_CYAN" "$UI_RESET" >&2
++    printf '  %b6)%b edge        (Microsoft Edge)\n' "$UI_CYAN" "$UI_RESET" >&2
++    printf '  %b7)%b 360         (360 Browser)\n' "$UI_CYAN" "$UI_RESET" >&2
++    printf '  %b8)%b qq          (QQ Browser)\n' "$UI_CYAN" "$UI_RESET" >&2
++    printf '  %b9)%b random      (случайный актуальный браузер при запуске Xray)\n' "$UI_CYAN" "$UI_RESET" >&2
++    printf ' %b10)%b randomized  (уникальный случайный отпечаток TLS 1.3 + X25519)\n' "$UI_CYAN" "$UI_RESET" >&2
++
++    local raw_choice chosen_fp=""
++    while true; do
++        printf '%bВыберите fingerprint [1-10 или имя, Enter = firefox]: %b' "$UI_BOLD" "$UI_RESET" >&2
++        IFS= read -r raw_choice || return 1
++        raw_choice="$(printf '\%s' "${raw_choice:-1}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
++        case "$raw_choice" in
++            1|firefox)     chosen_fp="firefox" ;;
++            2|chrome)      chosen_fp="chrome" ;;
++            3|safari)      chosen_fp="safari" ;;
++            4|ios)         chosen_fp="ios" ;;
++            5|android)     chosen_fp="android" ;;
++            6|edge)        chosen_fp="edge" ;;
++            7|360)         chosen_fp="360" ;;
++            8|qq)          chosen_fp="qq" ;;
++            9|random)      chosen_fp="random" ;;
++            10|randomized) chosen_fp="randomized" ;;
++            *)
++                log_warning "xray" "Неверный выбор '${raw_choice}'. Укажите число от 1 до 10 или имя из списка." >&2
++                continue
++                ;;
++        esac
++        break
++    done
++
++    secrets_update_jq '.xray_client.fingerprint = $fp' --arg fp "$chosen_fp"
++    state_update_jq '.components.xray.fingerprint = $fp' --arg fp "$chosen_fp"
++    log_success "xray" "Выбран клиентский uTLS fingerprint: ${chosen_fp} (серверный /etc/xray/config.json не изменяется)."
++}
++
+ xray_install_and_configure() {
++    _xray_choose_fingerprint || return 1
+     _xray_ensure_user_and_dirs
+     xray_install_binary 0 || return 1
+     xray_download_geodata || return 1
+--- a/modules/decoys.sh
++++ b/modules/decoys.sh
+@@ -525,6 +525,48 @@
+   padding: 18px;
+   margin-bottom: 16px;
+ }
++.modal-backdrop {
++  position: fixed;
++  inset: 0;
++  z-index: 90;
++  background: rgba(2, 6, 23, 0.76);
++  backdrop-filter: blur(4px);
++  display: none;
++  align-items: center;
++  justify-content: center;
++  padding: 20px;
++}
++.modal-backdrop.open { display: flex; }
++.modal-box {
++  width: 100%;
++  max-width: 360px;
++  background: var(--surface-elev);
++  border: 1px solid var(--border-strong);
++  border-radius: var(--radius);
++  box-shadow: var(--shadow);
++  padding: 22px;
++  text-align: center;
++}
++.modal-head {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++  margin-bottom: 14px;
++}
++.modal-head h3 { margin: 0; font-size: 1rem; font-weight: 600; text-align: left; }
++.modal-qr {
++  background: #ffffff;
++  border-radius: 12px;
++  padding: 16px;
++  min-height: 220px;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  color: #334155;
++  font-size: 0.86rem;
++}
++.modal-qr svg { width: 100%; max-width: 240px; height: auto; display: block; }
+ footer {
+   flex-shrink: 0;
+   border-top: 1px solid var(--border);
+@@ -611,6 +653,43 @@
+         pwdBtn.textContent = isPwd ? 'Hide' : 'Show';
+       });
+     }
++    var qrModal = document.getElementById('qrModal');
++    var qrTitle = document.getElementById('qrModalTitle');
++    var qrBody = document.getElementById('qrModalBody');
++    var qrClose = document.getElementById('qrModalClose');
++    function closeQrModal() {
++      if (qrModal) qrModal.classList.remove('open');
++    }
++    if (qrClose) qrClose.addEventListener('click', closeQrModal);
++    if (qrModal) {
++      qrModal.addEventListener('click', function (ev) {
++        if (ev.target === qrModal) closeQrModal();
++      });
++      document.addEventListener('keydown', function (ev) {
++        if (ev.key === 'Escape') closeQrModal();
++      });
++    }
++    document.querySelectorAll('[data-qr-url]').forEach(function (qbtn) {
++      qbtn.addEventListener('click', function () {
++        if (!qrModal || !qrBody) return;
++        var url = qbtn.getAttribute('data-qr-url');
++        var title = qbtn.getAttribute('data-qr-title') || 'QR Code';
++        if (qrTitle) qrTitle.textContent = title;
++        qrBody.textContent = 'Generating QR...';
++        qrModal.classList.add('open');
++        fetch(url, { credentials: 'same-origin' })
++          .then(function (r) {
++            if (!r.ok) throw new Error('HTTP ' + r.status);
++            return r.text();
++          })
++          .then(function (svg) {
++            qrBody.innerHTML = svg;
++          })
++          .catch(function () {
++            qrBody.textContent = 'Failed to generate QR code.';
++          });
++      });
++    });
+     var cd = document.getElementById('lockCountdown');
+     if (cd) {
+       var secs = parseInt(cd.getAttribute('data-seconds') || '0', 10);
+--- a/modules/portal.sh
++++ b/modules/portal.sh
+@@ -1,6 +1,10 @@
+ #!/usr/bin/env bash
+-# Omega_Proxy — Этап 7: Локальный портал авторизации (основной домен) и панель конфигураций/подписок (поддомен портала)
+-# Работает за Unix-сокетом /run/omega-portal/portal.sock (0660 omega-portal:caddy) + Fail2ban + защита от брутфорса
++# Omega_Proxy — Этап 7.2: Портал авторизации (основной домен) и панель конфигов/подписок (поддомен портала)
++# - HAPP JSON-подписка с маршрутизацией (RU/LAN direct, torrent/ads block, остальное proxy)
++# - Клиентский VLESS XHTTP: явный flow=xtls-rprx-vision, mode=stream-up, выбранный uTLS fingerprint (по умолчанию firefox)
++# - On-demand генерация QR по кнопке (/api/qr/<kind>) + ссылки скачивания HAPP/Karing
++# - AmneziaWG 3.1: vpn:// (Qt qCompress + Base64URL) без QR, I1=<b 0xc700000001><r 32> (без тегов c и t)
++# - Вкладка Amnezia Routing: готовые JSON-профили для Split Tunneling (RU bypass / Global VPN)
+ 
+ _portal_install_deps() {
+     local pkgs=()
+@@ -36,7 +40,6 @@
+     chmod 0640 "$OMEGA_PORTAL_LOG"
+ }
+ 
+-# Выбор или переиспользование логина и пароля портала авторизации
+ _portal_choose_credentials() {
+     local existing_u existing_p
+     existing_u="$(secrets_get '.portal.user')"
+@@ -74,7 +77,6 @@
+     secrets_ensure_portal "$p_user" "$p_pass" || return 1
+ }
+ 
+-# Определение внешнего IPv4 сервера (для AmneziaWG Endpoint)
+ _portal_detect_public_ipv4() {
+     local ip=""
+     ip="$(jq -r '.server.ipv4 // .network.ipv4 // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)"
+@@ -91,6 +93,16 @@
+     printf '%s' "$ip"
+ }
+ 
++# Гарантирует отсутствие тегов c и t в сохранённом I1 AmneziaWG
++_portal_sanitize_awg_i1() {
++    local cur_i1
++    cur_i1="$(secrets_get '.amneziawg.i1')"
++    if [[ "$cur_i1" == *"<t>"* || "$cur_i1" == *"<c>"* || -z "$cur_i1" ]]; then
++        secrets_update_jq '.amneziawg.i1 = "<b 0xc700000001><r 32>"'
++        log_info "portal" "Обновлён клиентский параметр AmneziaWG I1 -> <b 0xc700000001><r 32>."
++    fi
++}
++
+ # Запись исполняемого сервера /usr/local/libexec/omega-portal/server.py
+ _portal_write_server_py() {
+     local dst_file="$1"
+@@ -107,9 +119,8 @@
+ import json
+ import os
+ import signal
+-import socket
+ import socketserver
+-import sys
++import subprocess
+ import threading
+ import time
+ import urllib.parse
+@@ -139,8 +150,10 @@
+ PORTAL_DOMAIN = CFG["domains"]["portal"].lower()
+ 
+ _lock = threading.Lock()
+-_attempts = {}  # ip -> {"fails": [ts, ...], "lock_until": ts, "strikes": int}
++_attempts = {}
+ _log_lock = threading.Lock()
++_qr_lock = threading.Lock()
++_qr_cache = {}
+ 
+ 
+ def log_auth_event(event: str, ip: str, user: str = "", extra: str = "") -> None:
+@@ -173,6 +186,28 @@
+         }
+ 
+ 
++def get_qr_svg(kind: str) -> bytes | None:
++    targets = CFG.get("qr_targets", {})
++    payload = targets.get(kind)
++    if not payload:
++        return None
++    with _qr_lock:
++        cached = _qr_cache.get(kind)
++        if cached is not None:
++            return cached
++    res = subprocess.run(
++        ["qrencode", "-t", "SVG", "--inline", "-m", "2", "-l", "M", "-o", "-"],
++        input=payload.encode("utf-8"),
++        stdout=subprocess.PIPE,
++        stderr=subprocess.PIPE,
++        check=True,
++    )
++    svg_bytes = res.stdout
++    with _qr_lock:
++        _qr_cache[kind] = svg_bytes
++    return svg_bytes
++
++
+ def check_lockout(ip: str) -> int:
+     now = time.time()
+     with _lock:
+@@ -358,16 +393,20 @@
+     brand = html.escape(theme.get("brand", "Operations Portal"))
+     year = html.escape(str(theme.get("year", "2026")))
+     c = CFG["clients"]
+-    qr = CFG["qr"]
+ 
+-    sub_url = html.escape(c["sub_url"])
++    xhttp_fp = html.escape(c.get("xhttp_fp", "firefox"))
++    happ_sub_url = html.escape(c["happ_sub_url"])
+     happ_url = html.escape(c["happ_url"])
++    karing_sub_url = html.escape(c["karing_sub_url"])
+     karing_url = html.escape(c["karing_url"])
+     vless_uri = html.escape(c["vless_uri"])
+     hy2_uri = html.escape(c["hy2_uri"])
+     naive_uri = html.escape(c["naive_uri"])
+     naive_json = html.escape(c["naive_json"])
++    awg_vpn_uri = html.escape(c["awg_vpn_uri"])
+     awg_conf = html.escape(c["awg_conf"])
++    amz_ru_json = html.escape(c["amnezia_ru_bypass_json"])
++    amz_gl_json = html.escape(c["amnezia_global_vpn_json"])
+     telemt_tg = html.escape(c["telemt_tg_url"])
+     telemt_tme = html.escape(c["telemt_tme_url"])
+ 
+@@ -413,140 +452,166 @@
+       <button type="button" class="tab-btn" data-tab-target="tab-hy2">Hysteria 2</button>
+       <button type="button" class="tab-btn" data-tab-target="tab-naive">NaiveProxy</button>
+       <button type="button" class="tab-btn" data-tab-target="tab-awg">AmneziaWG 3.1</button>
++      <button type="button" class="tab-btn" data-tab-target="tab-awg-routing">Amnezia Routing</button>
+       <button type="button" class="tab-btn" data-tab-target="tab-telemt">TeleMT Web</button>
+     </div>
+ 
+     <section class="card tab-panel active" id="tab-subs">
+-      <div class="cfg-grid">
+-        <div>
+-          <h2>Universal Subscription Link</h2>
+-          <p class="subtitle">Auto-updating Base64 profile containing VLESS XHTTP, Hysteria 2, and NaiveProxy endpoints for HAPP, Karing, and compatible clients.</p>
+-          <div class="sub-card">
+-            <strong>Direct Subscription URL</strong>
+-            <div class="code-box" id="code-sub">{sub_url}</div>
+-            <div class="actions-row">
+-              <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-sub">Copy URL</button>
+-              <a class="btn btn-secondary btn-sm" href="{happ_url}">Import in HAPP</a>
+-              <a class="btn btn-secondary btn-sm" href="{karing_url}">Import in Karing</a>
+-            </div>
+-          </div>
+-          <div class="sub-card">
+-            <strong>HAPP Deep Link</strong>
+-            <div class="code-box" id="code-happ">{happ_url}</div>
+-            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-happ">Copy HAPP Link</button>
+-          </div>
+-          <div class="sub-card">
+-            <strong>Karing Deep Link</strong>
+-            <div class="code-box" id="code-karing">{karing_url}</div>
+-            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-karing">Copy Karing Link</button>
+-          </div>
++      <h2>Client Subscriptions &amp; Routing</h2>
++      <p class="subtitle">HAPP subscription is delivered in full Xray JSON format with built-in routing (RU &amp; LAN direct, torrents &amp; ads blocked, global traffic proxied; XHTTP <code>mode: stream-up</code>, <code>flow: xtls-rprx-vision</code>, <code>fingerprint: {xhttp_fp}</code>).</p>
++
++      <div class="sub-card">
++        <strong>HAPP Deep Link (JSON Subscription + Routing)</strong>
++        <div class="code-box" id="code-happ">{happ_url}</div>
++        <div class="actions-row">
++          <a class="btn btn-primary btn-sm" href="{happ_url}">Import in HAPP</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-happ">Copy HAPP Link</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-happ-json-url">Copy JSON URL</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/happ" data-qr-title="HAPP Subscription (JSON + Routing)">QR</button>
++          <a class="btn btn-secondary btn-sm" href="https://www.happ.su/main" target="_blank" rel="noopener noreferrer">Download App</a>
+         </div>
+-        <div class="qr-card">
+-          {qr["sub"]}
+-          <div class="qr-caption">Scan in HAPP / Karing</div>
++        <div class="subtitle" style="margin:6px 0 4px;font-size:0.82rem;">Direct JSON Subscription URL:</div>
++        <div class="code-box" id="code-happ-json-url" style="margin-bottom:0;">{happ_sub_url}</div>
++      </div>
++
++      <div class="sub-card" style="margin-bottom:0;">
++        <strong>Karing Deep Link</strong>
++        <div class="code-box" id="code-karing">{karing_url}</div>
++        <div class="actions-row">
++          <a class="btn btn-primary btn-sm" href="{karing_url}">Import in Karing</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-karing">Copy Karing Link</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-karing-url">Copy Sub URL</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/karing" data-qr-title="Karing Subscription">QR</button>
++          <a class="btn btn-secondary btn-sm" href="https://karing.app/download" target="_blank" rel="noopener noreferrer">Download App</a>
+         </div>
++        <div class="subtitle" style="margin:6px 0 4px;font-size:0.82rem;">Direct Base64 Subscription URL:</div>
++        <div class="code-box" id="code-karing-url" style="margin-bottom:0;">{karing_sub_url}</div>
+       </div>
+     </section>
+ 
+     <section class="card tab-panel" id="tab-vless">
+-      <div class="cfg-grid">
+-        <div>
+-          <h2>VLESS XHTTP + ML-KEM Encryption</h2>
+-          <div class="code-box" id="code-vless">{vless_uri}</div>
+-          <div class="actions-row">
+-            <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-vless">Copy URI</button>
+-          </div>
+-          <table class="kv-table">
+-            <tr><th>Host / SNI</th><td>{html.escape(c["xhttp_domain"])}</td></tr>
+-            <tr><th>Port</th><td>443 / TCP (HTTP/2 Caddy UDS)</td></tr>
+-            <tr><th>Transport</th><td>XHTTP + VLESS Encryption (mlkem768x25519plus)</td></tr>
+-          </table>
+-        </div>
+-        <div class="qr-card">
+-          {qr["vless"]}
+-          <div class="qr-caption">VLESS XHTTP QR</div>
+-        </div>
++      <h2>VLESS XHTTP + ML-KEM Encryption</h2>
++      <div class="code-box" id="code-vless">{vless_uri}</div>
++      <div class="actions-row">
++        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-vless">Copy URI</button>
++        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/vless" data-qr-title="VLESS XHTTP (stream-up)">QR</button>
+       </div>
++      <table class="kv-table">
++        <tr><th>Host / SNI</th><td>{html.escape(c["xhttp_domain"])}</td></tr>
++        <tr><th>Port</th><td>443 / TCP (HTTP/2 Caddy UDS)</td></tr>
++        <tr><th>Mode / Flow / FP</th><td>mode=stream-up &middot; flow=xtls-rprx-vision &middot; fp={xhttp_fp}</td></tr>
++        <tr><th>Transport</th><td>XHTTP + VLESS Encryption (mlkem768x25519plus)</td></tr>
++      </table>
+     </section>
+ 
+     <section class="card tab-panel" id="tab-hy2">
+-      <div class="cfg-grid">
+-        <div>
+-          <h2>Hysteria 2 + Salamander Obfuscation</h2>
+-          <div class="code-box" id="code-hy2">{hy2_uri}</div>
+-          <div class="actions-row">
+-            <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-hy2">Copy URI</button>
+-          </div>
+-          <table class="kv-table">
+-            <tr><th>Host / SNI</th><td>{html.escape(c["hy2_domain"])}</td></tr>
+-            <tr><th>Port</th><td>443 / UDP</td></tr>
+-            <tr><th>Obfuscation</th><td>Salamander + BBR congestion control</td></tr>
+-          </table>
+-        </div>
+-        <div class="qr-card">
+-          {qr["hy2"]}
+-          <div class="qr-caption">Hysteria 2 QR</div>
+-        </div>
++      <h2>Hysteria 2 + Salamander Obfuscation</h2>
++      <div class="code-box" id="code-hy2">{hy2_uri}</div>
++      <div class="actions-row">
++        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-hy2">Copy URI</button>
++        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/hy2" data-qr-title="Hysteria 2 + Salamander">QR</button>
+       </div>
++      <table class="kv-table">
++        <tr><th>Host / SNI</th><td>{html.escape(c["hy2_domain"])}</td></tr>
++        <tr><th>Port</th><td>443 / UDP</td></tr>
++        <tr><th>Obfuscation</th><td>Salamander + BBR congestion control</td></tr>
++      </table>
+     </section>
+ 
+     <section class="card tab-panel" id="tab-naive">
+-      <div class="cfg-grid">
+-        <div>
+-          <h2>NaiveProxy (HTTP/2 ForwardProxy)</h2>
+-          <div class="code-box" id="code-naive">{naive_uri}</div>
+-          <div class="actions-row">
+-            <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-naive">Copy URI</button>
+-          </div>
+-          <strong>Desktop Client config.json</strong>
+-          <div class="code-box" id="code-naive-json">{naive_json}</div>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-naive-json">Copy JSON</button>
+-        </div>
+-        <div class="qr-card">
+-          {qr["naive"]}
+-          <div class="qr-caption">NaiveProxy QR</div>
+-        </div>
++      <h2>NaiveProxy (HTTP/2 ForwardProxy)</h2>
++      <div class="code-box" id="code-naive">{naive_uri}</div>
++      <div class="actions-row">
++        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-naive">Copy URI</button>
++        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/naive" data-qr-title="NaiveProxy">QR</button>
+       </div>
++      <strong>Desktop Client config.json</strong>
++      <div class="code-box" id="code-naive-json">{naive_json}</div>
++      <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-naive-json">Copy JSON</button>
+     </section>
+ 
+     <section class="card tab-panel" id="tab-awg">
+       <h2>AmneziaWG 3.1 (MTU 1280 + HeaderProtection)</h2>
+-      <div class="actions-row">
+-        <a class="btn btn-primary btn-sm" href="/download/amneziawg.conf">Download .conf File</a>
+-        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-awg">Copy Config</button>
++      <div class="sub-card">
++        <strong>AmneziaVPN Key (Base64 <code>vpn://</code>)</strong>
++        <p class="subtitle" style="margin:6px 0 10px;">Paste directly into AmneziaVPN (&ldquo;I have the data to connect&rdquo; &rarr; Key). Uses compatible <code>I1 = &lt;b 0xc700000001&gt;&lt;r 32&gt;</code> without <code>&lt;c&gt;</code>/<code>&lt;t&gt;</code> tags.</p>
++        <div class="code-box" id="code-awg-vpn">{awg_vpn_uri}</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-awg-vpn">Copy vpn:// Key</button>
++          <a class="btn btn-secondary btn-sm" href="https://amnezia.org/downloads" target="_blank" rel="noopener noreferrer">Download AmneziaVPN</a>
++        </div>
++      </div>
++
++      <div class="sub-card" style="margin-bottom:0;">
++        <strong>Raw Configuration File (<code>.conf</code>)</strong>
++        <div class="actions-row" style="margin-top:10px;">
++          <a class="btn btn-primary btn-sm" href="/download/amneziawg.conf">Download .conf File</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-awg">Copy .conf</button>
++        </div>
++        <div class="code-box" id="code-awg" style="margin-bottom:0;">{awg_conf}</div>
+       </div>
+-      <div class="code-box" id="code-awg">{awg_conf}</div>
+     </section>
+ 
+-    <section class="card tab-panel" id="tab-telemt">
+-      <div class="cfg-grid">
+-        <div>
+-          <h2>TeleMT Telegram WEB Proxy</h2>
+-          <div class="sub-card">
+-            <strong>Telegram Deep Link (tg://webproxy)</strong>
+-            <div class="code-box" id="code-tg">{telemt_tg}</div>
+-            <div class="actions-row">
+-              <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-tg">Copy tg:// Link</button>
+-              <a class="btn btn-secondary btn-sm" href="{telemt_tg}">Open in Telegram</a>
+-            </div>
+-          </div>
+-          <div class="sub-card">
+-            <strong>Web Link (https://t.me/webproxy)</strong>
+-            <div class="code-box" id="code-tme">{telemt_tme}</div>
+-            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-tme">Copy t.me Link</button>
+-          </div>
+-          <table class="kv-table">
+-            <tr><th>Server / Path</th><td>{html.escape(c["telemt_server_path"])}</td></tr>
+-            <tr><th>Encoded Secret</th><td>{html.escape(c["telemt_encoded_secret"])}</td></tr>
+-          </table>
++    <section class="card tab-panel" id="tab-awg-routing">
++      <h2>AmneziaVPN Split Tunneling (Routing JSON)</h2>
++      <div class="alert-info">
++        Import in <strong>AmneziaVPN &rarr; Settings &rarr; Split Tunneling &rarr; Sites</strong>: choose the matching mode below, click <strong>&vellip; &rarr; Replace site list</strong>, select the downloaded <code>.json</code> file, and enable split tunneling.
++      </div>
++
++      <div class="sub-card">
++        <strong>1. Russian Services &amp; LAN Direct (Bypass VPN)</strong>
++        <p class="subtitle" style="margin:6px 0 10px;">Select AmneziaVPN mode: <strong>&ldquo;Addresses from the list should NOT be accessed via VPN&rdquo;</strong>. All Russian banks, gov portals, marketplaces, and LAN subnets go direct; everything else routes through VPN.</p>
++        <div class="actions-row">
++          <a class="btn btn-primary btn-sm" href="/download/amnezia-ru-bypass.json">Download amnezia-ru-bypass.json</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-ru">Copy JSON</button>
+         </div>
+-        <div class="qr-card">
+-          {qr["telemt"]}
+-          <div class="qr-caption">Telegram WEB Proxy QR</div>
++        <div class="code-box" id="code-amz-ru" style="max-height:220px;overflow-y:auto;margin-bottom:0;">{amz_ru_json}</div>
++      </div>
++
++      <div class="sub-card" style="margin-bottom:0;">
++        <strong>2. Global Services Only via VPN</strong>
++        <p class="subtitle" style="margin:6px 0 10px;">Select AmneziaVPN mode: <strong>&ldquo;Only the sites listed here will be accessed through the VPN&rdquo;</strong>. Only selected international services (YouTube, Discord, AI, social networks) use VPN; all other traffic goes direct.</p>
++        <div class="actions-row">
++          <a class="btn btn-primary btn-sm" href="/download/amnezia-global-vpn.json">Download amnezia-global-vpn.json</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-gl">Copy JSON</button>
++        </div>
++        <div class="code-box" id="code-amz-gl" style="max-height:220px;overflow-y:auto;margin-bottom:0;">{amz_gl_json}</div>
++      </div>
++    </section>
++
++    <section class="card tab-panel" id="tab-telemt">
++      <h2>TeleMT Telegram WEB Proxy</h2>
++      <div class="sub-card">
++        <strong>Telegram Deep Link (tg://webproxy)</strong>
++        <div class="code-box" id="code-tg">{telemt_tg}</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-tg">Copy tg:// Link</button>
++          <a class="btn btn-secondary btn-sm" href="{telemt_tg}">Open in Telegram</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/telemt" data-qr-title="Telegram WEB Proxy">QR</button>
+         </div>
+       </div>
++      <div class="sub-card" style="margin-bottom:0;">
++        <strong>Web Link (https://t.me/webproxy)</strong>
++        <div class="code-box" id="code-tme">{telemt_tme}</div>
++        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-tme">Copy t.me Link</button>
++      </div>
++      <table class="kv-table">
++        <tr><th>Server / Path</th><td>{html.escape(c["telemt_server_path"])}</td></tr>
++        <tr><th>Encoded Secret</th><td>{html.escape(c["telemt_encoded_secret"])}</td></tr>
++      </table>
+     </section>
+   </main>
++
++  <div class="modal-backdrop" id="qrModal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
++    <div class="modal-box">
++      <div class="modal-head">
++        <h3 id="qrModalTitle">QR Code</h3>
++        <button type="button" class="icon-btn" id="qrModalClose">Close</button>
++      </div>
++      <div class="modal-qr" id="qrModalBody">Generating QR...</div>
++    </div>
++  </div>
++
+   <footer>
+     <div class="footer-inner">
+       <span>&copy; {year} {brand}. All rights reserved.</span>
+@@ -646,11 +711,34 @@
+         if host == PORTAL_DOMAIN:
+             if self._serve_static(PORTAL_DOMAIN, path):
+                 return
++
++            # 1. HAPP JSON Subscription (/sub/happ/<token>)
++            if path.startswith("/sub/happ/"):
++                cand = path[len("/sub/happ/"):].strip("/")
++                if cand and hmac.compare_digest(cand, SUB_TOKEN):
++                    payload = CFG["clients"]["happ_sub_json"].encode("utf-8")
++                    brand = load_theme().get("brand", "Workspace")[:25]
++                    title_b64 = base64.b64encode(brand.encode("utf-8")).decode("ascii")
++                    self._send(
++                        200,
++                        payload,
++                        "application/json; charset=utf-8",
++                        [
++                            ("Profile-Title", f"base64:{title_b64}"),
++                            ("Profile-Update-Interval", "12"),
++                            ("Content-Disposition", 'inline; filename="happ-subscription.json"'),
++                        ],
++                    )
++                    return
++                self._serve_unauth()
++                return
++
++            # 2. Karing / Universal Base64 Subscription (/sub/<token>)
+             if path.startswith("/sub/"):
+                 cand = path[len("/sub/"):].strip("/")
+                 if cand and hmac.compare_digest(cand, SUB_TOKEN):
+-                    payload = CFG["clients"]["sub_b64"].encode("ascii")
+-                    brand = load_theme().get("brand", "Workspace")
++                    payload = CFG["clients"]["karing_sub_b64"].encode("ascii")
++                    brand = load_theme().get("brand", "Workspace")[:25]
+                     title_b64 = base64.b64encode(brand.encode("utf-8")).decode("ascii")
+                     self._send(
+                         200,
+@@ -670,6 +758,17 @@
+                 self._serve_unauth()
+                 return
+ 
++            # 3. On-demand QR SVG generation (/api/qr/<kind>)
++            if path.startswith("/api/qr/"):
++                kind = path[len("/api/qr/"):].strip("/")
++                svg = get_qr_svg(kind)
++                if svg is not None:
++                    self._send(200, svg, "image/svg+xml")
++                    return
++                self._send(404, b"Not found", "text/plain; charset=utf-8")
++                return
++
++            # 4. File downloads (.conf & Amnezia routing JSON)
+             if path == "/download/amneziawg.conf":
+                 body = CFG["clients"]["awg_conf"].encode("utf-8")
+                 fname = CFG["clients"]["awg_filename"]
+@@ -681,6 +780,26 @@
+                 )
+                 return
+ 
++            if path == "/download/amnezia-ru-bypass.json":
++                body = CFG["clients"]["amnezia_ru_bypass_json"].encode("utf-8")
++                self._send(
++                    200,
++                    body,
++                    "application/json; charset=utf-8",
++                    [("Content-Disposition", 'attachment; filename="amnezia-ru-bypass.json"')],
++                )
++                return
++
++            if path == "/download/amnezia-global-vpn.json":
++                body = CFG["clients"]["amnezia_global_vpn_json"].encode("utf-8")
++                self._send(
++                    200,
++                    body,
++                    "application/json; charset=utf-8",
++                    [("Content-Disposition", 'attachment; filename="amnezia-global-vpn.json"')],
++                )
++                return
++
+             self._send(200, render_dashboard_page(load_theme()), "text/html; charset=utf-8")
+             return
+ 
+@@ -782,7 +901,7 @@
+     chown root:root "$dst_file"
+ }
+ 
+-# Генерация /etc/omega-portal/portal.json (scrypt-хеш, клиентские URI, подписка, SVG QR-коды)
++# Генерация /etc/omega-portal/portal.json (HAPP JSON + flow + выбранный fp + маршрутизация, Karing, AWG vpn://, Amnezia Routing)
+ _portal_render_config() {
+     local stage_dir="$1"
+     local pub_ip="$2"
+@@ -793,9 +912,10 @@
+ import hashlib
+ import json
+ import os
+-import subprocess
++import struct
+ import sys
+ import urllib.parse
++import zlib
+ 
+ cfg_path, sec_path, xray_path, pub_ip, out_path = sys.argv[1:6]
+ 
+@@ -817,10 +937,14 @@
+ hy2_d = roles["hysteria"]
+ portal_d = roles["portal"]
+ 
+-# Извлечение параметров XHTTP и Hysteria 2 (secrets.json + авторезерв из /etc/xray/config.json)
+ xhttp_sec = sec.get("xhttp") or sec.get("xray") or {}
+ xhttp_uuid = xhttp_sec.get("uuid") or ""
+ xhttp_path = (xhttp_sec.get("path") or "").lstrip("/")
++xhttp_fp = (
++    (sec.get("xray_client") or {}).get("fingerprint")
++    or xhttp_sec.get("fingerprint")
++    or "firefox"
++)
+ vless_enc = (
+     xhttp_sec.get("vless_enc")
+     or xhttp_sec.get("encryption")
+@@ -874,12 +998,13 @@
+     if not val:
+         raise SystemExit(f"Missing required secret: {name}")
+ 
+-# 1. Клиентские URI
++# 1. Клиентские URI (XHTTP: mode=stream-up, flow=xtls-rprx-vision, выбранный fingerprint)
+ q_path = urllib.parse.quote(f"/{xhttp_path}", safe="")
+ q_enc = urllib.parse.quote(vless_enc, safe="")
++q_fp = urllib.parse.quote(xhttp_fp, safe="")
+ vless_uri = (
+     f"vless://{xhttp_uuid}@{xhttp_d}:443"
+-    f"?encryption={q_enc}&security=tls&sni={xhttp_d}&fp=chrome&type=xhttp&path={q_path}&mode=auto"
++    f"?encryption={q_enc}&flow=xtls-rprx-vision&security=tls&sni={xhttp_d}&fp={q_fp}&type=xhttp&path={q_path}&mode=stream-up"
+     f"#Omega-VLESS-XHTTP"
+ )
+ 
+@@ -902,16 +1027,212 @@
+     indent=2,
+ )
+ 
+-# 2. Подписка (Base64 для HAPP / Karing)
+-sub_raw = "\n".join([vless_uri, hy2_uri, naive_uri]) + "\n"
+-sub_b64 = base64.b64encode(sub_raw.encode("utf-8")).decode("ascii")
++# 2. HAPP JSON-подписка с маршрутизацией (RU & LAN direct, torrent/ads block, остальное proxy)
++common_routing = {
++    "domainStrategy": "IPIfNonMatch",
++    "rules": [
++        {
++            "type": "field",
++            "protocol": ["bittorrent"],
++            "outboundTag": "block",
++        },
++        {
++            "type": "field",
++            "domain": ["geosite:category-ads-all"],
++            "outboundTag": "block",
++        },
++        {
++            "type": "field",
++            "domain": ["geosite:private"],
++            "outboundTag": "direct",
++        },
++        {
++            "type": "field",
++            "ip": ["geoip:private"],
++            "outboundTag": "direct",
++        },
++        {
++            "type": "field",
++            "domain": [
++                "geosite:category-ru",
++                "regexp:\\.ru$",
++                "regexp:\\.su$",
++                "regexp:\\.xn--p1ai$",
++            ],
++            "outboundTag": "direct",
++        },
++        {
++            "type": "field",
++            "ip": ["geoip:ru"],
++            "outboundTag": "direct",
++        },
++        {
++            "type": "field",
++            "network": "tcp,udp",
++            "outboundTag": "proxy",
++        },
++    ],
++}
++
++common_inbounds = [
++    {
++        "tag": "socks-in",
++        "port": 10808,
++        "listen": "127.0.0.1",
++        "protocol": "socks",
++        "settings": {"auth": "noauth", "udp": True},
++        "sniffing": {
++            "enabled": True,
++            "destOverride": ["http", "tls", "quic"],
++            "routeOnly": True,
++        },
++    },
++    {
++        "tag": "http-in",
++        "port": 10809,
++        "listen": "127.0.0.1",
++        "protocol": "http",
++        "sniffing": {
++            "enabled": True,
++            "destOverride": ["http", "tls", "quic"],
++            "routeOnly": True,
++        },
++    },
++]
++
++common_dns = {
++    "hosts": {},
++    "servers": [
++        {
++            "address": "https://1.1.1.1/dns-query",
++            "domains": [],
++        },
++        {
++            "address": "77.88.8.8",
++            "domains": [
++                "geosite:category-ru",
++                "regexp:\\.ru$",
++                "regexp:\\.su$",
++                "regexp:\\.xn--p1ai$",
++            ],
++            "expectIPs": ["geoip:ru"],
++        },
++    ],
++    "queryStrategy": "UseIPv4",
++}
++
++def make_happ_profile(remarks: str, proxy_outbound: dict) -> dict:
++    return {
++        "remarks": remarks,
++        "log": {"loglevel": "warning"},
++        "dns": common_dns,
++        "inbounds": common_inbounds,
++        "outbounds": [
++            proxy_outbound,
++            {
++                "tag": "direct",
++                "protocol": "freedom",
++                "settings": {"domainStrategy": "UseIPv4"},
++            },
++            {
++                "tag": "block",
++                "protocol": "blackhole",
++                "settings": {"response": {"type": "http"}},
++            },
++        ],
++        "routing": common_routing,
++    }
++
++vless_xhttp_outbound = {
++    "tag": "proxy",
++    "protocol": "vless",
++    "settings": {
++        "vnext": [
++            {
++                "address": xhttp_d,
++                "port": 443,
++                "users": [
++                    {
++                        "id": xhttp_uuid,
++                        "encryption": vless_enc,
++                        "flow": "xtls-rprx-vision",
++                    }
++                ],
++            }
++        ]
++    },
++    "streamSettings": {
++        "network": "xhttp",
++        "security": "tls",
++        "tlsSettings": {
++            "serverName": xhttp_d,
++            "fingerprint": xhttp_fp,
++            "alpn": ["h2"],
++        },
++        "xhttpSettings": {
++            "host": xhttp_d,
++            "path": f"/{xhttp_path}",
++            "mode": "stream-up",
++        },
++    },
++}
++
++hy2_outbound = {
++    "tag": "proxy",
++    "protocol": "hysteria",
++    "settings": {
++        "version": 2,
++        "address": hy2_d,
++        "port": 443,
++    },
++    "streamSettings": {
++        "network": "hysteria",
++        "hysteriaSettings": {
++            "version": 2,
++            "auth": hy2_auth,
++            "congestion": "bbr",
++        },
++        "security": "tls",
++        "tlsSettings": {
++            "serverName": hy2_d,
++            "alpn": ["h3"],
++        },
++        "finalmask": {
++            "udp": [
++                {
++                    "type": "salamander",
++                    "settings": {"password": hy2_salamander},
++                }
++            ]
++        },
++    },
++}
++
++happ_profiles = [
++    make_happ_profile("Omega VLESS XHTTP", vless_xhttp_outbound),
++    make_happ_profile("Omega Hysteria 2", hy2_outbound),
++]
++happ_sub_json = json.dumps(happ_profiles, ensure_ascii=False, indent=2)
++
++# 3. Ссылки подписок HAPP (JSON) и Karing (Base64 URI)
+ sub_token = portal_sec["sub_token"]
+-sub_url = f"https://{portal_d}/sub/{sub_token}"
+-happ_url = f"happ://add/{sub_url}"
+-karing_url = f"karing://install-config?url={urllib.parse.quote(sub_url, safe='')}"
++happ_sub_url = f"https://{portal_d}/sub/happ/{sub_token}"
++happ_url = f"happ://add/{happ_sub_url}"
++
++karing_raw = "\n".join([vless_uri, hy2_uri, naive_uri]) + "\n"
++karing_sub_b64 = base64.b64encode(karing_raw.encode("utf-8")).decode("ascii")
++karing_sub_url = f"https://{portal_d}/sub/{sub_token}"
++karing_url = f"karing://install-config?url={urllib.parse.quote(karing_sub_url, safe='')}"
++
++# 4. AmneziaWG 3.1 (.conf + vpn:// Base64URL Qt qCompress) — I1 без тегов c и t
++raw_i1 = str(awg_sec.get("i1") or "")
++if not raw_i1 or "<t>" in raw_i1 or "<c>" in raw_i1:
++    safe_i1 = "<b 0xc700000001><r 32>"
++else:
++    safe_i1 = raw_i1
+ 
+-# 3. AmneziaWG 3.1 клиентский .conf
+-awg_endpoint = f"{pub_ip}:{awg_sec['port']}"
++awg_port = int(awg_sec["port"])
++awg_endpoint = f"{pub_ip}:{awg_port}"
+ awg_lines = [
+     "[Interface]",
+     "Address = 10.88.0.2/32",
+@@ -934,8 +1255,7 @@
+ ]
+ if awg_sec.get("content_padding_addition"):
+     awg_lines.append(f"ContentPaddingAddition = {awg_sec['content_padding_addition']}")
+-if awg_sec.get("i1"):
+-    awg_lines.append(f"I1 = {awg_sec['i1']}")
++awg_lines.append(f"I1 = {safe_i1}")
+ awg_lines.extend([
+     "",
+     "[Peer]",
+@@ -949,7 +1269,116 @@
+ awg_conf = "\n".join(awg_lines)
+ awg_filename = f"{awg_sec.get('config_name', 'amneziawg')}.conf"
+ 
+-# 4. TeleMT Telegram WEB Proxy (спецификация tproxy-server: base64url(0x70 + raw_secret))
++awg_inner = {
++    "H1": str(awg_sec["h1"]),
++    "H2": str(awg_sec["h2"]),
++    "H3": str(awg_sec["h3"]),
++    "H4": str(awg_sec["h4"]),
++    "I1": safe_i1,
++    "Jc": str(awg_sec["jc"]),
++    "Jmin": str(awg_sec["jmin"]),
++    "Jmax": str(awg_sec["jmax"]),
++    "S1": str(awg_sec["s1"]),
++    "S2": str(awg_sec["s2"]),
++    "S3": str(awg_sec["s3"]),
++    "S4": str(awg_sec["s4"]),
++    "HeaderProtectionKey": awg_sec["header_protection_key"],
++    "RandomTrailers": "on",
++    "ContentPaddingAddition": str(awg_sec.get("content_padding_addition", "16-64")),
++    "allowed_ips": ["0.0.0.0/0"],
++    "client_ip": "10.88.0.2",
++    "client_priv_key": awg_sec["client_private_key"],
++    "client_pub_key": awg_sec["client_public_key"],
++    "config": awg_conf,
++    "hostName": pub_ip,
++    "mtu": "1280",
++    "persistent_keep_alive": "25",
++    "port": awg_port,
++    "psk_key": awg_sec["preshared_key"],
++    "server_pub_key": awg_sec["server_public_key"],
++}
++
++awg_outer = {
++    "containers": [
++        {
++            "awg": {
++                "H1": str(awg_sec["h1"]),
++                "H2": str(awg_sec["h2"]),
++                "H3": str(awg_sec["h3"]),
++                "H4": str(awg_sec["h4"]),
++                "I1": safe_i1,
++                "Jc": str(awg_sec["jc"]),
++                "Jmin": str(awg_sec["jmin"]),
++                "Jmax": str(awg_sec["jmax"]),
++                "S1": str(awg_sec["s1"]),
++                "S2": str(awg_sec["s2"]),
++                "S3": str(awg_sec["s3"]),
++                "S4": str(awg_sec["s4"]),
++                "isThirdPartyConfig": True,
++                "last_config": json.dumps(awg_inner, separators=(",", ":")),
++                "port": str(awg_port),
++                "transport_proto": "udp",
++            },
++            "container": "amnezia-awg",
++        }
++    ],
++    "defaultContainer": "amnezia-awg",
++    "description": "Omega AmneziaWG 3.1",
++    "dns1": "1.1.1.1",
++    "dns2": "8.8.8.8",
++    "hostName": pub_ip,
++}
++
++awg_raw_bytes = json.dumps(awg_outer, separators=(",", ":")).encode("utf-8")
++awg_qcomp = struct.pack(">I", len(awg_raw_bytes)) + zlib.compress(awg_raw_bytes, 9)
++awg_vpn_uri = "vpn://" + base64.urlsafe_b64encode(awg_qcomp).rstrip(b"=").decode("ascii")
++
++# 5. Конфиги маршрутизации для AmneziaVPN (Split Tunneling JSON: [{"hostname": "...", "ip": ""}])
++ru_bypass_hosts = [
++    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
++    "gosuslugi.ru", "esia.gosuslugi.ru", "mos.ru", "nalog.gov.ru", "nalog.ru",
++    "pfr.gov.ru", "sfr.gov.ru", "fssp.gov.ru", "gibdd.ru", "pochta.ru",
++    "sberbank.ru", "online.sberbank.ru", "sber.ru", "tbank.ru", "tinkoff.ru",
++    "vtb.ru", "online.vtb.ru", "alfabank.ru", "gazprombank.ru", "raiffeisen.ru",
++    "psbank.ru", "sovcombank.ru", "rshb.ru", "open.ru", "nspk.ru", "sbp.nspk.ru",
++    "mirconnect.ru", "banki.ru",
++    "yandex.ru", "ya.ru", "yandex.net", "yastatic.net", "market.yandex.ru",
++    "music.yandex.ru", "kinopoisk.ru", "eda.yandex.ru", "go.yandex",
++    "vk.com", "vk.ru", "userapi.com", "vkvideo.ru", "ok.ru", "mail.ru",
++    "dzen.ru", "rutube.ru", "rambler.ru", "2gis.ru", "gismeteo.ru",
++    "ozon.ru", "wildberries.ru", "wb.ru", "avito.ru", "megamarket.ru",
++    "lamoda.ru", "dns-shop.ru", "mvideo.ru", "eldorado.ru", "citilink.ru",
++    "magnit.ru", "pyaterochka.ru", "perekrestok.ru", "samokat.ru", "vkusvill.ru",
++    "rzd.ru", "aeroflot.ru", "s7.ru", "tutu.ru", "cdek.ru", "boxberry.ru",
++    "cian.ru", "hh.ru", "auto.ru", "drom.ru",
++    "mts.ru", "megafon.ru", "beeline.ru", "t2.ru", "tele2.ru", "rostelecom.ru",
++    "rbc.ru", "ria.ru", "lenta.ru", "kommersant.ru", "tass.ru",
++]
++global_vpn_hosts = [
++    "youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "ggpht.com",
++    "instagram.com", "cdninstagram.com", "facebook.com", "fbcdn.net", "threads.net",
++    "x.com", "twitter.com", "twimg.com", "t.co",
++    "discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media",
++    "openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com",
++    "claude.ai", "anthropic.com", "gemini.google.com", "aistudio.google.com",
++    "notebooklm.google.com", "perplexity.ai", "copilot.microsoft.com",
++    "linkedin.com", "notion.so", "figma.com", "canva.com", "medium.com",
++    "spotify.com", "scdn.co", "soundcloud.com", "netflix.com", "patreon.com",
++    "rutracker.org", "nnmclub.to", "bbc.com", "dw.com", "meduza.io",
++    "intel.com", "nvidia.com", "ubisoft.com",
++]
++amnezia_ru_bypass_json = json.dumps(
++    [{"hostname": h, "ip": ""} for h in ru_bypass_hosts],
++    ensure_ascii=False,
++    indent=2,
++)
++amnezia_global_vpn_json = json.dumps(
++    [{"hostname": h, "ip": ""} for h in global_vpn_hosts],
++    ensure_ascii=False,
++    indent=2,
++)
++
++# 6. TeleMT Telegram WEB Proxy
+ t_secret_hex = telemt_sec["secret"]
+ t_bp = telemt_sec["base_path"]
+ t_enc_secret = base64.urlsafe_b64encode(b"\x70" + bytes.fromhex(t_secret_hex)).rstrip(b"=").decode("ascii")
+@@ -958,18 +1387,7 @@
+ telemt_tg_url = f"tg://webproxy?server={t_srv_q}&secret={t_enc_secret}"
+ telemt_tme_url = f"https://t.me/webproxy?server={t_srv_q}&secret={t_enc_secret}"
+ 
+-# 5. Серверная генерация inline SVG QR-кодов через qrencode
+-def make_qr(text: str) -> str:
+-    res = subprocess.run(
+-        ["qrencode", "-t", "SVG", "--inline", "-m", "2", "-l", "M", "-o", "-"],
+-        input=text.encode("utf-8"),
+-        stdout=subprocess.PIPE,
+-        stderr=subprocess.PIPE,
+-        check=True,
+-    )
+-    return res.stdout.decode("utf-8")
+-
+-# 6. scrypt-хеш пароля (открытый пароль в portal.json не попадает)
++# 7. scrypt-хеш пароля (открытый пароль в portal.json не хранится)
+ salt = os.urandom(16)
+ phash = hashlib.scrypt(
+     portal_sec["password"].encode("utf-8"),
+@@ -991,31 +1409,38 @@
+     },
+     "clients": {
+         "xhttp_domain": xhttp_d,
++        "xhttp_fp": xhttp_fp,
+         "hy2_domain": hy2_d,
+         "naive_domain": naive_d,
+         "telemt_domain": telemt_d,
+-        "sub_url": sub_url,
++        "happ_sub_url": happ_sub_url,
+         "happ_url": happ_url,
++        "happ_sub_json": happ_sub_json,
++        "karing_sub_url": karing_sub_url,
+         "karing_url": karing_url,
+-        "sub_b64": sub_b64,
++        "karing_sub_b64": karing_sub_b64,
+         "sub_filename": f"{telemt_sec.get('config_name', 'subscription')}.txt",
+         "vless_uri": vless_uri,
+         "hy2_uri": hy2_uri,
+         "naive_uri": naive_uri,
+         "naive_json": naive_json,
++        "awg_vpn_uri": awg_vpn_uri,
+         "awg_conf": awg_conf,
+         "awg_filename": awg_filename,
++        "amnezia_ru_bypass_json": amnezia_ru_bypass_json,
++        "amnezia_global_vpn_json": amnezia_global_vpn_json,
+         "telemt_tg_url": telemt_tg_url,
+         "telemt_tme_url": telemt_tme_url,
+         "telemt_server_path": t_srv_path,
+         "telemt_encoded_secret": t_enc_secret,
+     },
+-    "qr": {
+-        "sub": make_qr(sub_url),
+-        "vless": make_qr(vless_uri),
+-        "hy2": make_qr(hy2_uri),
+-        "naive": make_qr(naive_uri),
+-        "telemt": make_qr(telemt_tg_url),
++    "qr_targets": {
++        "happ": happ_url,
++        "karing": karing_url,
++        "vless": vless_uri,
++        "hy2": hy2_uri,
++        "naive": naive_uri,
++        "telemt": telemt_tg_url,
+     },
+ }
+ 
+@@ -1071,13 +1496,11 @@
+     systemctl daemon-reload
+ }
+ 
+-# Настройка маршрутов Caddy для основного домена и поддомена портала (без дублирования site-блоков)
+ _portal_activate_caddy_routes() {
+     local base_d portal_d
+     base_d="$(jq -r '.domains.base' "$OMEGA_CONFIG_FILE")"
+     portal_d="$(jq -r '.domains.roles.portal' "$OMEGA_CONFIG_FILE")"
+ 
+-    # Безопасно удаляем старые блоки base_d и portal_d из любых .caddy файлов в conf.d
+     python3 - "$OMEGA_CADDY_CONF_DIR" "$base_d" "$portal_d" <<'PYEOF'
+ import os
+ import re
+@@ -1153,7 +1576,6 @@
+     systemctl reload caddy.service
+ }
+ 
+-# Подключение джейла Fail2ban для защиты портала авторизации от перебора
+ _portal_configure_fail2ban() {
+     if ! command -v fail2ban-client >/dev/null 2>&1; then
+         return 0
+@@ -1188,11 +1610,11 @@
+     log_success "portal" "Джейл Fail2ban 'omega-portal' активирован (maxretry=12, bantime=3600s)."
+ }
+ 
+-# Полная транзакционная установка и запуск портала авторизации и конфигураций
+ portal_install_and_configure() {
+     _portal_install_deps || return 1
+     _portal_ensure_user_and_dirs
+     _portal_choose_credentials || return 1
++    _portal_sanitize_awg_i1
+ 
+     local pub_ip
+     pub_ip="$(_portal_detect_public_ipv4)"
+@@ -1206,7 +1628,7 @@
+     st_dir="$(tx_stage_dir)"
+ 
+     if ! _portal_render_config "$st_dir" "$pub_ip"; then
+-        tx_rollback "Ошибка сборки конфигурации портала (portal.json / SVG QR)"
++        tx_rollback "Ошибка сборки конфигурации портала (portal.json)"
+         return 1
+     fi
+ 
+@@ -1245,12 +1667,13 @@
+         return 1
+     fi
+ 
+-    local base_d portal_d sub_tok
++    local base_d portal_d sub_tok xhttp_fp resp_body sub_decoded
+     base_d="$(jq -r '.domains.base' "$OMEGA_CONFIG_FILE")"
+     portal_d="$(jq -r '.domains.roles.portal' "$OMEGA_CONFIG_FILE")"
+     sub_tok="$(secrets_get '.portal.sub_token')"
++    xhttp_fp="$(secrets_get '.xray_client.fingerprint')"
++    [[ -z "$xhttp_fp" ]] && xhttp_fp="firefox"
+ 
+-    local resp_body sub_decoded
+     resp_body="$(curl -4 -fsS --http2 --max-time 8 "https://${base_d}/" || true)"
+     if ! grep -Fq 'action="/auth/login"' <<< "$resp_body"; then
+         tx_rollback "Проверка портала авторизации https://${base_d}/ не пройдена"
+@@ -1263,10 +1686,25 @@
+         return 1
+     fi
+ 
++    # Проверка HAPP JSON-подписки (flow + mode=stream-up + выбранный fp + маршрутизация)
++    resp_body="$(curl -4 -fsS --http2 --max-time 8 "https://${portal_d}/sub/happ/${sub_tok}" || true)"
++    if ! jq -e --arg fp "$xhttp_fp" '
++        .[0].outbounds[0].settings.vnext[0].users[0].flow == "xtls-rprx-vision"
++        and .[0].outbounds[0].streamSettings.xhttpSettings.mode == "stream-up"
++        and .[0].outbounds[0].streamSettings.tlsSettings.fingerprint == $fp
++        and (.[0].routing.rules | length >= 6)
++    ' <<< "$resp_body" >/dev/null 2>&1; then
++        tx_rollback "Проверка HAPP JSON-подписки https://${portal_d}/sub/happ/... не пройдена"
++        return 1
++    fi
++
++    # Проверка Karing Base64-подписки
+     resp_body="$(curl -4 -fsS --http2 --max-time 8 "https://${portal_d}/sub/${sub_tok}" || true)"
+     sub_decoded="$(printf '%s' "$resp_body" | base64 -d 2>/dev/null || true)"
+-    if ! grep -Fq 'vless://' <<< "$sub_decoded"; then
+-        tx_rollback "Проверка эндпоинта подписки https://${portal_d}/sub/... не пройдена"
++    if ! grep -Fq 'mode=stream-up' <<< "$sub_decoded" \
++        || ! grep -Fq 'flow=xtls-rprx-vision' <<< "$sub_decoded" \
++        || ! grep -Fq "fp=${xhttp_fp}" <<< "$sub_decoded"; then
++        tx_rollback "Проверка Karing-подписки https://${portal_d}/sub/... не пройдена"
+         return 1
+     fi
+ 
+@@ -1275,7 +1713,7 @@
+ 
+     local p_user
+     p_user="$(secrets_get '.portal.user')"
+-    state_update_jq '.proxy.components.portal = "installed" | .components.portal = {status: "active", user: $u, socket: $s, fail2ban: "omega-portal"}' \
+-        --arg u "$p_user" --arg s "$OMEGA_PORTAL_SOCK"
+-    log_success "portal" "Портал авторизации (https://${base_d}/) и защищённая панель конфигов (https://${portal_d}/) запущены и проверены."
++    state_update_jq '.proxy.components.portal = "installed" | .components.portal = {status: "active", version: "7.2", user: $u, socket: $s, fingerprint: $fp, fail2ban: "omega-portal"}' \
++        --arg u "$p_user" --arg s "$OMEGA_PORTAL_SOCK" --arg fp "$xhttp_fp"
++    log_success "portal" "Портал (https://${base_d}/) и панель конфигов (HAPP JSON + flow=xtls-rprx-vision + fp=${xhttp_fp} + AmneziaWG vpn:// + Amnezia Routing) обновлены и проверены."
+ }

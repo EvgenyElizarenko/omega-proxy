@@ -1,0 +1,43 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,7 +3,7 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="0.8.0-stage8"
++readonly OMEGA_VERSION="0.9.0-stage9"
+ readonly OMEGA_SCHEMA_VERSION=1
+ 
+ readonly OMEGA_ETC_DIR="/etc/omega-proxy"
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -31,6 +31,7 @@
+     "modules/decoys.sh" \
+     "modules/portal.sh" \
+     "modules/maintenance.sh" \
++    "modules/reinstall.sh" \
+     "modules/init_server.sh"; do
+     if [[ ! -r "${OMEGA_ROOT}/${_req}" ]]; then
+         printf '[ERROR] Отсутствует обязательный модуль: %s/%s\n' "$OMEGA_ROOT" "$_req" >&2
+@@ -76,6 +77,8 @@
+ source "${OMEGA_ROOT}/modules/portal.sh"
+ # shellcheck source=modules/maintenance.sh
+ source "${OMEGA_ROOT}/modules/maintenance.sh"
++# shellcheck source=modules/reinstall.sh
++source "${OMEGA_ROOT}/modules/reinstall.sh"
+ # shellcheck source=modules/init_server.sh
+ source "${OMEGA_ROOT}/modules/init_server.sh"
+ 
+@@ -221,10 +224,10 @@
+             4)
+                 if [[ "$proxy_installed" != "true" ]]; then
+                     log_warning "main" "Нельзя выполнить переустановку: отсутствует установленная конфигурация Omega_Proxy."
++                    ui_pause
+                 else
+-                    log_info "main" "Пункт 4 (Переустановка) будет подключён на Этапе 9."
++                    reinstall_menu_run
+                 fi
+-                ui_pause
+                 ;;
+             5)
+                 if [[ "$proxy_installed" != "true" ]]; then

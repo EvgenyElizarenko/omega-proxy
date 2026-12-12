@@ -1,0 +1,59 @@
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -146,7 +146,7 @@
+     printf '  3. Обслуживание и обновление компонентов                      %b\n' "$st_ops"
+     printf '  4. Переустановка Omega_Proxy                                  %b\n' "$st_ops"
+     printf '  5. Смена IP-адреса сервера и/или домена без переустановки     %b\n' "$st_ops"
+-    printf '  6. Выход\n'
++    printf '  0. Выход\n'
+     ui_line
+ }
+ 
+@@ -155,7 +155,7 @@
+ 
+     while true; do
+         _render_main_menu
+-        printf '%bВыберите пункт [1-6]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите пункт [0-5]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r choice || break
+ 
+         init_status="$(state_get '.init.status' 'not_started')"
+@@ -240,12 +240,12 @@
+                     migrate_menu_run
+                 fi
+                 ;;
+-            6)
++            0)
+                 log_info "main" "Завершение работы ${OMEGA_APP_NAME}."
+                 break
+                 ;;
+             *)
+-                log_warning "main" "Некорректный выбор. Введите число от 1 до 6."
++                log_warning "main" "Некорректный выбор. Введите число от 0 до 5."
+                 ;;
+         esac
+     done
+--- a/modules/xray.sh
++++ b/modules/xray.sh
+@@ -543,6 +543,11 @@
+         fi
+     fi
+ 
++    if id -u xray >/dev/null 2>&1 && [[ -d /var/log/xray ]]; then
++        chown -R xray:xray /var/log/xray
++        find /var/log/xray -type f -exec chmod 0640 {} +
++    fi
++
+     log_success "xray" "Валидация конфигурации Xray (xray run -test) пройдена успешно."
+ }
+ 
+@@ -702,6 +707,9 @@
+     _xray_install_systemd_unit
+     systemctl enable xray.service >/dev/null 2>&1
+ 
++    chown -R xray:xray /var/log/xray
++    find /var/log/xray -type f -exec chmod 0640 {} +
++
+     if ! systemctl restart xray.service; then
+         tx_rollback "Сбой запуска xray.service"
+         return 1

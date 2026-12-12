@@ -1,0 +1,238 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -23,6 +23,7 @@
+ readonly OMEGA_XRAY_CONF_FILE="/etc/xray/config.json"
+ readonly OMEGA_XRAY_ASSET_DIR="/usr/local/share/xray"
+ readonly OMEGA_XRAY_SOCK="/run/xray/xhttp.sock"
++readonly OMEGA_XRAY_GRPC_SOCK="/run/xray/grpc.sock"
+ readonly OMEGA_XRAY_CONF="/etc/xray/config.json"
+ readonly OMEGA_XRAY_GEO_UPDATER="/usr/local/libexec/omega-xray-geodata-update.sh"
+ readonly OMEGA_AWG_IFACE="awg0"
+--- a/core/secrets.sh
++++ b/core/secrets.sh
+@@ -116,6 +116,19 @@
+     secrets_update_jq '.xhttp = ((.xhttp // {}) + {path: $p})' --arg p "$x_path"
+ }
+ 
++# Гарантирует наличие 25-символьного CSPRNG-имени сервиса VLESS gRPC (не перезаписывает без --rotate)
++# shellcheck disable=SC2120
++secrets_ensure_grpc_service() {
++    local rotate="${1:-}"
++    secrets_init_vault
++    if [[ "$rotate" != "--rotate" && -n "$(secrets_get '.grpc.service_name')" ]]; then
++        return 0
++    fi
++    local g_svc
++    g_svc="$(secrets_gen_alnum 25)"
++    secrets_update_jq '.grpc = ((.grpc // {}) + {service_name: $s})' --arg s "$g_svc"
++}
++
+ # Гарантирует наличие UUID и постквантовой пары VLESS Encryption (vlessenc) для XHTTP
+ # shellcheck disable=SC2120
+ secrets_ensure_xray_xhttp() {
+--- a/modules/xray.sh
++++ b/modules/xray.sh
+@@ -351,19 +351,21 @@
+     fi
+ 
+     secrets_ensure_xray_xhttp "$OMEGA_XRAY_BIN" || return 1
++    secrets_ensure_grpc_service || return 1
+     secrets_ensure_hysteria || return 1
+     secrets_ensure_xray_socks || return 1
+ 
+-    local x_uuid x_path x_dec hy_auth hy_obfs s_user s_pass
++    local x_uuid x_path x_dec g_svc hy_auth hy_obfs s_user s_pass
+     x_uuid="$(secrets_get '.xhttp.uuid')"
+     x_path="$(secrets_get '.xhttp.path')"
+     x_dec="$(secrets_get '.xhttp.decryption')"
++    g_svc="$(secrets_get '.grpc.service_name')"
+     hy_auth="$(secrets_get '.hysteria.auth')"
+     hy_obfs="$(secrets_get '.hysteria.salamander')"
+     s_user="$(secrets_get '.xray_socks.user')"
+     s_pass="$(secrets_get '.xray_socks.pass')"
+ 
+-    if [[ -z "$x_uuid" || -z "$x_path" || -z "$x_dec" || -z "$hy_auth" || -z "$hy_obfs" || -z "$s_user" || -z "$s_pass" ]]; then
++    if [[ -z "$x_uuid" || -z "$x_path" || -z "$x_dec" || -z "$g_svc" || -z "$hy_auth" || -z "$hy_obfs" || -z "$s_user" || -z "$s_pass" ]]; then
+         log_error "xray" "Не удалось загрузить полный набор секретов Xray из ${OMEGA_SECRETS_FILE}."
+         return 1
+     fi
+@@ -388,9 +390,11 @@
+                 --arg cert "${OMEGA_XRAY_CERT_DIR}/fullchain.pem" \
+                 --arg key "${OMEGA_XRAY_CERT_DIR}/privkey.pem" \
+                 --arg sock "${OMEGA_XRAY_SOCK},0660" \
++                --arg grpc_sock "${OMEGA_XRAY_GRPC_SOCK},0660" \
+                 --arg x_uuid "$x_uuid" \
+                 --arg x_dec "$x_dec" \
+                 --arg x_path "/${x_path}" \
++                --arg g_svc "$g_svc" \
+                 --arg s_user "$s_user" \
+                 --arg s_pass "$s_pass" \
+                 --argjson ip_chk "$ip_block_domains_json" \
+@@ -477,6 +481,30 @@
+                             }
+                         },
+                         {
++                            tag: "vsGRPCtls",
++                            listen: $grpc_sock,
++                            protocol: "vless",
++                            settings: {
++                                clients: [{ id: $x_uuid }],
++                                decryption: $x_dec
++                            },
++                            streamSettings: {
++                                network: "grpc",
++                                grpcSettings: {
++                                    serviceName: $g_svc
++                                },
++                                security: "none",
++                                sockopt: {
++                                    acceptProxyProtocol: false,
++                                    trustedXForwardedFor: ["X-Real-IP"]
++                                }
++                            },
++                            sniffing: {
++                                enabled: true,
++                                destOverride: ["http", "tls", "quic"]
++                            }
++                        },
++                        {
+                             tag: "socks5",
+                             port: 10443,
+                             listen: "127.0.0.1",
+@@ -725,7 +753,8 @@
+         if systemctl is-active --quiet xray.service \
+             && tx_verify_udp_port 443 \
+             && tx_verify_tcp_port 10443 \
+-            && tx_verify_unix_socket "$OMEGA_XRAY_SOCK"; then
++            && tx_verify_unix_socket "$OMEGA_XRAY_SOCK" \
++            && tx_verify_unix_socket "$OMEGA_XRAY_GRPC_SOCK"; then
+             ready=1
+             break
+         fi
+@@ -738,6 +767,7 @@
+         tx_verify_udp_port 443 || failed_checks+=("443/UDP")
+         tx_verify_tcp_port 10443 || failed_checks+=("10443/TCP")
+         tx_verify_unix_socket "$OMEGA_XRAY_SOCK" || failed_checks+=("${OMEGA_XRAY_SOCK}")
++        tx_verify_unix_socket "$OMEGA_XRAY_GRPC_SOCK" || failed_checks+=("${OMEGA_XRAY_GRPC_SOCK}")
+         log_error "xray" "Не пройдены проверки готовности Xray: ${failed_checks[*]}"
+         journalctl -u xray.service -n 20 --no-pager 2>/dev/null | sed 's/^/  /' >&2 || true
+         if [[ -s /var/log/xray/error.log ]]; then
+--- a/modules/caddy.sh
++++ b/modules/caddy.sh
+@@ -235,15 +235,17 @@
+ 
+     # Гарантируем секреты активных ролей в централизованном хранилище (без перезаписи существующих!)
+     secrets_ensure_xhttp_path
+-    local naive_user="" naive_pass="" xhttp_path=""
++    secrets_ensure_grpc_service
++    local naive_user="" naive_pass="" xhttp_path="" grpc_svc=""
+     xhttp_path="$(secrets_get '.xhttp.path')"
++    grpc_svc="$(secrets_get '.grpc.service_name')"
+     if [[ "$naive_enabled" -eq 1 ]]; then
+         secrets_ensure_naive
+         naive_user="$(secrets_get '.naive.user')"
+         naive_pass="$(secrets_get '.naive.pass')"
+     fi
+ 
+-    if [[ -z "$xhttp_path" ]] || [[ "$naive_enabled" -eq 1 && ( -z "$naive_user" || -z "$naive_pass" ) ]]; then
++    if [[ -z "$xhttp_path" ]] || [[ -z "$grpc_svc" ]] || [[ "$naive_enabled" -eq 1 && ( -z "$naive_user" || -z "$naive_pass" ) ]]; then
+         log_error "caddy" "Не удалось получить секреты XHTTP/NaiveProxy из хранилища."
+         return 1
+     fi
+@@ -317,7 +319,7 @@
+ }
+ EOF
+ 
+-    # 10-xhttp.caddy — Xray VLESS XHTTP (UDS /run/xray/xhttp.sock + заглушка на всё остальное)
++    # 10-xhttp.caddy — Xray VLESS XHTTP + gRPC (UDS xhttp.sock / grpc.sock + заглушка на всё остальное)
+     cat > "${st_confd}/10-xhttp.caddy" <<EOF
+ ${xhttp_d} {
+     import omega_tls
+@@ -325,7 +327,22 @@
+ 
+     @xhttp path /${xhttp_path} /${xhttp_path}/*
+     handle @xhttp {
+-        reverse_proxy unix//run/xray/xhttp.sock {
++        reverse_proxy unix/${OMEGA_XRAY_SOCK} {
++            flush_interval -1
++            header_up X-Real-IP {remote_host}
++            header_down -Via
++            transport http {
++                versions h2c 2
++            }
++        }
++    }
++
++    @grpc {
++        path /${grpc_svc}/*
++        header Content-Type application/grpc*
++    }
++    handle @grpc {
++        reverse_proxy unix/${OMEGA_XRAY_GRPC_SOCK} {
+             flush_interval -1
+             header_up X-Real-IP {remote_host}
+             header_down -Via
+--- a/modules/maintenance.sh
++++ b/modules/maintenance.sh
+@@ -293,7 +293,7 @@
+     while true; do
+         ui_header "Ротация ключей и секретов"
+         printf '  1. Портал авторизации (логин, пароль, сессии, токен подписки)\n'
+-        printf '  2. VLESS XHTTP (UUID, XHTTP path, ключи ML-KEM)\n'
++        printf '  2. VLESS XHTTP + gRPC (UUID, XHTTP path, gRPC serviceName, ключи ML-KEM)\n'
+         printf '  3. Hysteria 2 (auth + Salamander)\n'
+         printf '  4. NaiveProxy (логин и пароль forwardproxy)\n'
+         printf '  5. AmneziaWG 3.1 (ключи сервера/клиента, PSK, HeaderProtectionKey)\n'
+@@ -312,12 +312,13 @@
+                 ui_pause
+                 ;;
+             2)
+-                if ui_confirm "Ротировать ключи VLESS XHTTP (потребуется обновить подписки клиентов)?" "N"; then
++                if ui_confirm "Ротировать ключи VLESS XHTTP + gRPC (потребуется обновить подписки клиентов)?" "N"; then
+                     backup_create "pre-rotate-xhttp" >/dev/null || return 1
+                     secrets_ensure_xhttp_path --rotate || return 1
++                    secrets_ensure_grpc_service --rotate || return 1
+                     secrets_ensure_xray_xhttp "$xray_bin" --rotate || return 1
+                     _maint_apply_rotated_stack 1 1 0 0 && \
+-                        log_success "maintenance" "Ключи VLESS XHTTP ротированы; проверьте обновление подписки в клиентах."
++                        log_success "maintenance" "Ключи VLESS XHTTP + gRPC ротированы; проверьте обновление подписки в клиентах."
+                 fi
+                 ui_pause
+                 ;;
+@@ -386,6 +387,7 @@
+                     backup_create "pre-rotate-all" >/dev/null || return 1
+                     protocols_is_enabled naive && { secrets_ensure_naive --rotate || return 1; }
+                     secrets_ensure_xhttp_path --rotate || return 1
++                    secrets_ensure_grpc_service --rotate || return 1
+                     secrets_ensure_xray_xhttp "$xray_bin" --rotate || return 1
+                     secrets_ensure_hysteria --rotate || return 1
+                     secrets_ensure_xray_socks --rotate || return 1
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -165,7 +165,7 @@
+     p_pass="$(secrets_get '.portal.password')"
+ 
+     local happ_sub_url happ_url karing_sub_url karing_url
+-    local vless_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url mieru_uri mieru_tcp_uri mieru_udp_uri telemt_mtproto_tg_url telemt_mtproto_tme_url
++    local vless_uri vless_grpc_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url mieru_uri mieru_tcp_uri mieru_udp_uri telemt_mtproto_tg_url telemt_mtproto_tme_url
+     local xhttp_d hy2_d naive_d telemt_d xhttp_fp awg_port mieru_tr mieru_ports mieru_egress telemt_mtproto_port telemt_mtproto_sni
+ 
+     if [[ -r "$OMEGA_PORTAL_CONF" ]]; then
+@@ -174,6 +174,7 @@
+         karing_sub_url="$(jq -r '.clients.karing_sub_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         karing_url="$(jq -r '.clients.karing_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         vless_uri="$(jq -r '.clients.vless_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        vless_grpc_uri="$(jq -r '.clients.vless_grpc_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         hy2_uri="$(jq -r '.clients.hy2_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         naive_uri="$(jq -r '.clients.naive_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         awg_vpn_uri="$(jq -r '.clients.awg_vpn_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+@@ -213,6 +214,9 @@
+ 
+     printf '%b3. Ссылки на конфигурации протоколов:%b\n' "$UI_BOLD" "$UI_RESET"
+     printf '  [VLESS XHTTP] (%s, mode=stream-up, fp=%s):\n    %s\n' "${xhttp_d:--}" "${xhttp_fp:-firefox}" "${vless_uri:--}"
++    if [[ -n "$vless_grpc_uri" ]]; then
++        printf '  [VLESS gRPC]  (%s, mode=gun, fp=%s):\n    %s\n' "${xhttp_d:--}" "${xhttp_fp:-firefox}" "$vless_grpc_uri"
++    fi
+     printf '  [Hysteria 2]  (%s, 443/UDP, Salamander):\n    %s\n' "${hy2_d:--}" "${hy2_uri:--}"
+     if protocols_is_enabled naive && [[ -n "$naive_uri" ]]; then
+         printf '  [NaiveProxy]  (%s, 443/TCP):\n    %s\n' "${naive_d:--}" "$naive_uri"

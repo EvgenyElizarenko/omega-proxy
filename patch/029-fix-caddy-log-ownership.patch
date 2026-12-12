@@ -1,0 +1,10 @@
+--- a/modules/caddy.sh
++++ b/modules/caddy.sh
+@@ -571,6 +571,7 @@
+     _caddy_install_systemd_unit
+     systemctl enable caddy.service >/dev/null 2>&1
+ 
++    chown -R caddy:caddy /var/log/caddy
+     if ! systemctl restart caddy.service; then
+         tx_rollback "Сбой запуска caddy.service"
+         return 1

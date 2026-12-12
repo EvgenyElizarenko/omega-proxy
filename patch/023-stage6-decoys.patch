@@ -1,0 +1,59 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -5,3 +5,3 @@
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="0.5.5-stage5.5"
++readonly OMEGA_VERSION="0.6.0-stage6"
+ readonly OMEGA_SCHEMA_VERSION=1
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -26,3 +26,4 @@
+     "modules/amneziawg.sh" \
+     "modules/telemt.sh" \
++    "modules/decoys.sh" \
+     "modules/init_server.sh"; do
+@@ -61,4 +62,6 @@
+ # shellcheck source=modules/telemt.sh
+ source "${OMEGA_ROOT}/modules/telemt.sh"
++# shellcheck source=modules/decoys.sh
++source "${OMEGA_ROOT}/modules/decoys.sh"
+ # shellcheck source=modules/init_server.sh
+ source "${OMEGA_ROOT}/modules/init_server.sh"
+@@ -101,7 +104,11 @@
+     if [[ "$init_status" == "completed" ]]; then
+         if [[ "$(state_get '.proxy.status' '')" == "installed" ]]; then
+-            st_install="${UI_GREEN}[установлено — все 5 стеков активны]${UI_RESET}"
++            if [[ "$(state_get '.proxy.components.decoys' '')" == "installed" ]]; then
++                st_install="${UI_GREEN}[установлено — 5 стеков + 6 заглушек активны]${UI_RESET}"
++            else
++                st_install="${UI_CYAN}[Этап 6 — генерация уникальных сайтов-заглушек]${UI_RESET}"
++            fi
+         else
+-            st_install="${UI_CYAN}[доступно — Этап 5.5: полный стек прокси]${UI_RESET}"
++            st_install="${UI_CYAN}[доступно — полный стек прокси + заглушки]${UI_RESET}"
+         fi
+     else
+@@ -157,10 +164,11 @@
+-                    ui_print_plan "Этап 5.5 — Полная установка прокси-инфраструктуры Omega_Proxy" \
++                    ui_print_plan "Этап 6 — Прокси-инфраструктура Omega_Proxy + Уникальные сайты-заглушки" \
+                         "Проверка RAM и настройка защищённого /swapfile 2 ГБ (если RAM < 2 ГБ)" \
+                         "Создание контрольной шифрованной резервной копии (age + SHA-256)" \
+                         "Проверка или настройка доменов, поддоменов и ACME TLS" \
+                         "Сборка единого Caddy + klzgrad/forwardproxy@naive через xcaddy и официальный Go (SHA-256)" \
+                         "Настройка Caddy + NaiveProxy (80/443 TCP; 443 UDP свободен)" \
+                         "Установка Xray-core (SHA-256) + VLESS XHTTP (UDS + vlessenc) + Hysteria 2 (443/UDP + salamander) + BLOCK РФ + автообновление geo-баз" \
+                         "Установка AmneziaWG 3.1 DKMS (PPA signed-by, MTU 1280, nftables NAT/MSS, kernel/postinst.d сторож)" \
+-                        "Установка TeleMT (SHA-256, SOCKS5 Xray) + tproxy-server (Go) и переключение Caddy на Telegram Web Proxy"
+-                    if ui_confirm "Приступить к установке Этапа 5.5?" "Y"; then
++                        "Установка TeleMT (SHA-256, SOCKS5 Xray) + tproxy-server (Go) и переключение Caddy на Telegram Web Proxy" \
++                        "Процедурная генерация 6 уникальных автономных сайтов-заглушек (HTML/CSS/SVG/robots.txt) с проверкой SHA-256"
++                    if ui_confirm "Приступить к выполнению Этапа 6?" "Y"; then
+@@ -185,5 +193,6 @@
+                         amneziawg_install_and_configure
+                         telemt_install_and_configure
+-                        state_update_jq '.proxy.status = "installed"'
+-                        log_success "main" "Полная установка прокси-инфраструктуры (Этапы 5.1–5.5) успешно завершена."
++                        decoys_install_and_configure
++                        state_update_jq '.proxy.installed = true | .proxy.status = "installed"'
++                        log_success "main" "Полная установка прокси-инфраструктуры и 6 сайтов-заглушек (Этапы 5.1–6) успешно завершена."
+                     fi

@@ -1,0 +1,50 @@
+--- a/modules/xray.sh
++++ b/modules/xray.sh
+@@ -19,7 +19,7 @@
+     mkdir -p "$OMEGA_XRAY_ETC_DIR" "$OMEGA_XRAY_ASSET_DIR" "$OMEGA_XRAY_CERT_DIR" \
+              /var/lib/xray /var/log/xray
+
+-    chown root:xray "$OMEGA_XRAY_ETC_DIR" "$OMEGA_XRAY_CERT_DIR"
+-    chmod 0750 "$OMEGA_XRAY_ETC_DIR" "$OMEGA_XRAY_CERT_DIR"
++    chown root:xray "$OMEGA_XRAY_ETC_DIR" /var/lib/xray "$OMEGA_XRAY_CERT_DIR"
++    chmod 0750 "$OMEGA_XRAY_ETC_DIR" /var/lib/xray "$OMEGA_XRAY_CERT_DIR"
+
+     chown root:root "$OMEGA_XRAY_ASSET_DIR"
+@@ -515,13 +515,32 @@
+     if systemctl is-active --quiet caddy.service; then
+         systemctl restart caddy.service
+     fi
+
+-    if ! tx_verify_service "xray" 8 \
+-        || ! tx_verify_udp_port 443 \
+-        || ! tx_verify_tcp_port 10443 \
+-        || ! tx_verify_unix_socket "$OMEGA_XRAY_SOCK"; then
+-        tx_rollback "Health-check xray.service, 443/UDP, 10443/TCP или сокета ${OMEGA_XRAY_SOCK} не пройден"
++    local ready=0 wait_i
++    for (( wait_i = 1; wait_i <= 15; wait_i++ )); do
++        if systemctl is-active --quiet xray.service \
++            && tx_verify_udp_port 443 \
++            && tx_verify_tcp_port 10443 \
++            && tx_verify_unix_socket "$OMEGA_XRAY_SOCK"; then
++            ready=1
++            break
++        fi
++        sleep 1
++    done
++
++    if [[ "$ready" -ne 1 ]]; then
++        local failed_checks=()
++        systemctl is-active --quiet xray.service || failed_checks+=("xray.service")
++        tx_verify_udp_port 443 || failed_checks+=("443/UDP")
++        tx_verify_tcp_port 10443 || failed_checks+=("10443/TCP")
++        tx_verify_unix_socket "$OMEGA_XRAY_SOCK" || failed_checks+=("${OMEGA_XRAY_SOCK}")
++        log_error "xray" "Не пройдены проверки готовности Xray: ${failed_checks[*]}"
++        journalctl -u xray.service -n 20 --no-pager 2>/dev/null | sed 's/^/  /' >&2 || true
++        if [[ -s /var/log/xray/error.log ]]; then
++            tail -n 20 /var/log/xray/error.log | sed 's/^/  /' >&2 || true
++        fi
++        tx_rollback "Health-check Xray не пройден (${failed_checks[*]})"
+         return 1
+     fi
+
+     if systemctl is-enabled --quiet caddy.service 2>/dev/null && ! tx_verify_service "caddy" 6; then

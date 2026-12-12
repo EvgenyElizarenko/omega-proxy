@@ -1,0 +1,173 @@
+--- a/modules/portal.sh
++++ b/modules/portal.sh
+@@ -4,7 +4,7 @@
+ # - Клиентский VLESS XHTTP: явный flow=xtls-rprx-vision, mode=stream-up, выбранный uTLS fingerprint (по умолчанию firefox)
+ # - On-demand генерация QR по кнопке (/api/qr/<kind>) + ссылки скачивания HAPP/Karing
+ # - AmneziaWG 3.1: vpn:// (Qt qCompress + Base64URL) без QR, I1=<b 0xc700000001><r 32> (без тегов c и t)
+-# - Вкладка Amnezia Routing: готовые JSON-профили для Split Tunneling (RU bypass / Global VPN)
++# - Вкладка Amnezia Routing: прямые ссылки на готовые правила lib4u/amnezia-tunneling-ru
+ 
+ _portal_install_deps() {
+     local pkgs=()
+@@ -405,8 +405,6 @@
+     naive_json = html.escape(c["naive_json"])
+     awg_vpn_uri = html.escape(c["awg_vpn_uri"])
+     awg_conf = html.escape(c["awg_conf"])
+-    amz_ru_json = html.escape(c["amnezia_ru_bypass_json"])
+-    amz_gl_json = html.escape(c["amnezia_global_vpn_json"])
+     telemt_tg = html.escape(c["telemt_tg_url"])
+     telemt_tme = html.escape(c["telemt_tme_url"])
+ 
+@@ -553,29 +551,42 @@
+     </section>
+ 
+     <section class="card tab-panel" id="tab-awg-routing">
+-      <h2>AmneziaVPN Split Tunneling (Routing JSON)</h2>
++      <h2>AmneziaVPN Split Tunneling (Routing Rules)</h2>
+       <div class="alert-info">
+-        Import in <strong>AmneziaVPN &rarr; Settings &rarr; Split Tunneling &rarr; Sites</strong>: choose the matching mode below, click <strong>&vellip; &rarr; Replace site list</strong>, select the downloaded <code>.json</code> file, and enable split tunneling.
++        Импорт в <strong>AmneziaVPN &rarr; Настройки &rarr; Раздельное туннелирование &rarr; Сайты</strong>: выберите режим <strong>&laquo;Адреса из списка не должны открываться через VPN&raquo;</strong>, нажмите <strong>&vellip; &rarr; Заменить список сайтов</strong> и загрузите скачанный файл.
+       </div>
+ 
+       <div class="sub-card">
+-        <strong>1. Russian Services &amp; LAN Direct (Bypass VPN)</strong>
+-        <p class="subtitle" style="margin:6px 0 10px;">Select AmneziaVPN mode: <strong>&ldquo;Addresses from the list should NOT be accessed via VPN&rdquo;</strong>. All Russian banks, gov portals, marketplaces, and LAN subnets go direct; everything else routes through VPN.</p>
+-        <div class="actions-row">
+-          <a class="btn btn-primary btn-sm" href="/download/amnezia-ru-bypass.json">Download amnezia-ru-bypass.json</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-ru">Copy JSON</button>
++        <strong>1. amnezia.json</strong>
++        <p class="subtitle" style="margin:6px 0 4px;">2000+ доменов российских сервисов + локальные зоны (localhost, lan, home.arpa)</p>
++        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Точечный обход: только известные RU-сервисы идут мимо VPN.</p>
++        <div class="code-box" id="code-amz-domains">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia.json</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia.json" target="_blank" rel="noopener noreferrer">Download amnezia.json</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-domains">Copy Link</button>
++        </div>
++      </div>
++
++      <div class="sub-card">
++        <strong>2. amnezia-ip-lite.json</strong>
++        <p class="subtitle" style="margin:6px 0 4px;">~650 IPv4-подсетей &mdash; только сети, где реально живут сервисы из наших категорий</p>
++        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Android и iOS. Компактный и точный: работает там, где полный IP-список не поднимается.</p>
++        <div class="code-box" id="code-amz-ip-lite">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip-lite.json</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip-lite.json" target="_blank" rel="noopener noreferrer">Download amnezia-ip-lite.json</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-ip-lite">Copy Link</button>
+         </div>
+-        <div class="code-box" id="code-amz-ru" style="max-height:220px;overflow-y:auto;margin-bottom:0;">{amz_ru_json}</div>
+       </div>
+ 
+       <div class="sub-card" style="margin-bottom:0;">
+-        <strong>2. Global Services Only via VPN</strong>
+-        <p class="subtitle" style="margin:6px 0 10px;">Select AmneziaVPN mode: <strong>&ldquo;Only the sites listed here will be accessed through the VPN&rdquo;</strong>. Only selected international services (YouTube, Discord, AI, social networks) use VPN; all other traffic goes direct.</p>
+-        <div class="actions-row">
+-          <a class="btn btn-primary btn-sm" href="/download/amnezia-global-vpn.json">Download amnezia-global-vpn.json</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-gl">Copy JSON</button>
++        <strong>3. amnezia-ip.json</strong>
++        <p class="subtitle" style="margin:6px 0 4px;">12 800+ IPv4-подсетей (CIDR) &mdash; весь российский сегмент интернета</p>
++        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Десктоп, максимальное покрытие: любой RU-адрес идёт напрямую.</p>
++        <div class="code-box" id="code-amz-ip">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip.json</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip.json" target="_blank" rel="noopener noreferrer">Download amnezia-ip.json</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-ip">Copy Link</button>
+         </div>
+-        <div class="code-box" id="code-amz-gl" style="max-height:220px;overflow-y:auto;margin-bottom:0;">{amz_gl_json}</div>
+       </div>
+     </section>
+ 
+@@ -780,25 +791,6 @@
+                 )
+                 return
+ 
+-            if path == "/download/amnezia-ru-bypass.json":
+-                body = CFG["clients"]["amnezia_ru_bypass_json"].encode("utf-8")
+-                self._send(
+-                    200,
+-                    body,
+-                    "application/json; charset=utf-8",
+-                    [("Content-Disposition", 'attachment; filename="amnezia-ru-bypass.json"')],
+-                )
+-                return
+-
+-            if path == "/download/amnezia-global-vpn.json":
+-                body = CFG["clients"]["amnezia_global_vpn_json"].encode("utf-8")
+-                self._send(
+-                    200,
+-                    body,
+-                    "application/json; charset=utf-8",
+-                    [("Content-Disposition", 'attachment; filename="amnezia-global-vpn.json"')],
+-                )
+-                return
+ 
+             self._send(200, render_dashboard_page(load_theme()), "text/html; charset=utf-8")
+             return
+@@ -1333,50 +1325,7 @@
+ awg_qcomp = struct.pack(">I", len(awg_raw_bytes)) + zlib.compress(awg_raw_bytes, 9)
+ awg_vpn_uri = "vpn://" + base64.urlsafe_b64encode(awg_qcomp).rstrip(b"=").decode("ascii")
+ 
+-# 5. Конфиги маршрутизации для AmneziaVPN (Split Tunneling JSON: [{"hostname": "...", "ip": ""}])
+-ru_bypass_hosts = [
+-    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+-    "gosuslugi.ru", "esia.gosuslugi.ru", "mos.ru", "nalog.gov.ru", "nalog.ru",
+-    "pfr.gov.ru", "sfr.gov.ru", "fssp.gov.ru", "gibdd.ru", "pochta.ru",
+-    "sberbank.ru", "online.sberbank.ru", "sber.ru", "tbank.ru", "tinkoff.ru",
+-    "vtb.ru", "online.vtb.ru", "alfabank.ru", "gazprombank.ru", "raiffeisen.ru",
+-    "psbank.ru", "sovcombank.ru", "rshb.ru", "open.ru", "nspk.ru", "sbp.nspk.ru",
+-    "mirconnect.ru", "banki.ru",
+-    "yandex.ru", "ya.ru", "yandex.net", "yastatic.net", "market.yandex.ru",
+-    "music.yandex.ru", "kinopoisk.ru", "eda.yandex.ru", "go.yandex",
+-    "vk.com", "vk.ru", "userapi.com", "vkvideo.ru", "ok.ru", "mail.ru",
+-    "dzen.ru", "rutube.ru", "rambler.ru", "2gis.ru", "gismeteo.ru",
+-    "ozon.ru", "wildberries.ru", "wb.ru", "avito.ru", "megamarket.ru",
+-    "lamoda.ru", "dns-shop.ru", "mvideo.ru", "eldorado.ru", "citilink.ru",
+-    "magnit.ru", "pyaterochka.ru", "perekrestok.ru", "samokat.ru", "vkusvill.ru",
+-    "rzd.ru", "aeroflot.ru", "s7.ru", "tutu.ru", "cdek.ru", "boxberry.ru",
+-    "cian.ru", "hh.ru", "auto.ru", "drom.ru",
+-    "mts.ru", "megafon.ru", "beeline.ru", "t2.ru", "tele2.ru", "rostelecom.ru",
+-    "rbc.ru", "ria.ru", "lenta.ru", "kommersant.ru", "tass.ru",
+-]
+-global_vpn_hosts = [
+-    "youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "ggpht.com",
+-    "instagram.com", "cdninstagram.com", "facebook.com", "fbcdn.net", "threads.net",
+-    "x.com", "twitter.com", "twimg.com", "t.co",
+-    "discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media",
+-    "openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com",
+-    "claude.ai", "anthropic.com", "gemini.google.com", "aistudio.google.com",
+-    "notebooklm.google.com", "perplexity.ai", "copilot.microsoft.com",
+-    "linkedin.com", "notion.so", "figma.com", "canva.com", "medium.com",
+-    "spotify.com", "scdn.co", "soundcloud.com", "netflix.com", "patreon.com",
+-    "rutracker.org", "nnmclub.to", "bbc.com", "dw.com", "meduza.io",
+-    "intel.com", "nvidia.com", "ubisoft.com",
+-]
+-amnezia_ru_bypass_json = json.dumps(
+-    [{"hostname": h, "ip": ""} for h in ru_bypass_hosts],
+-    ensure_ascii=False,
+-    indent=2,
+-)
+-amnezia_global_vpn_json = json.dumps(
+-    [{"hostname": h, "ip": ""} for h in global_vpn_hosts],
+-    ensure_ascii=False,
+-    indent=2,
+-)
++# 5. Правила маршрутизации AmneziaVPN подключаются напрямую из lib4u/amnezia-tunneling-ru
+ 
+ # 6. TeleMT Telegram WEB Proxy
+ t_secret_hex = telemt_sec["secret"]
+@@ -1427,8 +1376,6 @@
+         "awg_vpn_uri": awg_vpn_uri,
+         "awg_conf": awg_conf,
+         "awg_filename": awg_filename,
+-        "amnezia_ru_bypass_json": amnezia_ru_bypass_json,
+-        "amnezia_global_vpn_json": amnezia_global_vpn_json,
+         "telemt_tg_url": telemt_tg_url,
+         "telemt_tme_url": telemt_tme_url,
+         "telemt_server_path": t_srv_path,
+@@ -1713,7 +1660,7 @@
+ 
+     local p_user
+     p_user="$(secrets_get '.portal.user')"
+-    state_update_jq '.proxy.components.portal = "installed" | .components.portal = {status: "active", version: "7.2", user: $u, socket: $s, fingerprint: $fp, fail2ban: "omega-portal"}' \
++    state_update_jq '.proxy.components.portal = "installed" | .components.portal = {status: "active", version: "7.3", user: $u, socket: $s, fingerprint: $fp, fail2ban: "omega-portal"}' \
+         --arg u "$p_user" --arg s "$OMEGA_PORTAL_SOCK" --arg fp "$xhttp_fp"
+     log_success "portal" "Портал (https://${base_d}/) и панель конфигов (HAPP JSON + flow=xtls-rprx-vision + fp=${xhttp_fp} + AmneziaWG vpn:// + Amnezia Routing) обновлены и проверены."
+ }

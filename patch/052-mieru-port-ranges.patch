@@ -1,0 +1,530 @@
+--- a/modules/mieru.sh
++++ b/modules/mieru.sh
+@@ -63,36 +63,147 @@
+     return 0
+ }
+ 
+-_mieru_port_is_available() {
+-    local p="$1"
+-    local other_p="${2:-0}"
++# Возвращает сохранённый диапазон (или одиночный порт из rc4) для tcp|udp
++_mieru_get_port_spec() {
++    local proto="$1"
++    local val=""
++    if [[ "$proto" == "tcp" ]]; then
++        val="$(secrets_get '.mieru.tcp_port_range')"
++        if [[ -z "$val" || "$val" == "null" ]]; then
++            val="$(secrets_get '.mieru.tcp_port')"
++        fi
++    else
++        val="$(secrets_get '.mieru.udp_port_range')"
++        if [[ -z "$val" || "$val" == "null" ]]; then
++            val="$(secrets_get '.mieru.udp_port')"
++        fi
++    fi
++    [[ "$val" == "null" ]] && val=""
++    printf '%s' "$val"
++}
+ 
+-    [[ "$p" =~ ^[0-9]+$ ]] || return 1
+-    (( p >= 1025 && p <= 65535 )) || return 1
+-    [[ "$p" -ne "$other_p" ]] || return 1
++# Парсит спецификацию порта ("START-END" шириной 2..100 или одиночный "PORT") -> "START END"
++_mieru_parse_port_spec() {
++    local spec="$1"
++    local require_range="${2:-0}"
++    local s="" e="" width=0
++
++    if [[ "$spec" =~ ^([0-9]+)-([0-9]+)$ ]]; then
++        s="${BASH_REMATCH[1]}"
++        e="${BASH_REMATCH[2]}"
++        (( s >= 1025 && e <= 65535 && s < e )) || return 1
++        width=$(( e - s + 1 ))
++        (( width >= 2 && width <= 100 )) || return 1
++        printf '%s %s' "$s" "$e"
++        return 0
++    fi
+ 
+-    if declare -F ui_is_reserved_port >/dev/null 2>&1 && ui_is_reserved_port "$p"; then
+-        return 1
++    if [[ "$require_range" -eq 0 && "$spec" =~ ^[0-9]+$ ]]; then
++        s="$spec"
++        (( s >= 1025 && s <= 65535 )) || return 1
++        printf '%s %s' "$s" "$s"
++        return 0
+     fi
+ 
+-    local ssh_p awg_p
+-    ssh_p="$(state_get '.init.ssh_port' '22')"
+-    awg_p="$(secrets_get '.amneziawg.port')"
+-    [[ "$p" != "$ssh_p" && "$p" != "$awg_p" ]] || return 1
++    return 1
++}
+ 
+-    if ss -H -tuln 2>/dev/null | awk '{print $5}' | grep -Eq ":${p}$"; then
+-        return 1
++# Проверка отсутствия конфликтов всего диапазона со службами ОС, Omega_Proxy и другим диапазоном Mieru
++_mieru_range_is_available() {
++    local spec="$1"
++    local other_spec="${2:-}"
++    local allow_self="${3:-0}"
++    local require_range="${4:-0}"
++
++    local parsed s e
++    parsed="$(_mieru_parse_port_spec "$spec" "$require_range")" || return 1
++    read -r s e <<< "$parsed"
++
++    if [[ -n "$other_spec" && "$other_spec" != "0" ]]; then
++        local op os oe
++        op="$(_mieru_parse_port_spec "$other_spec" 0)" || return 1
++        read -r os oe <<< "$op"
++        if (( s <= oe && os <= e )); then
++            return 1
++        fi
+     fi
++
++    local ssh_p="" awg_p="" mt_p=""
++    ssh_p="$(state_get '.init.ssh_port' '22' 2>/dev/null)" || ssh_p="22"
++    awg_p="$(secrets_get '.amneziawg.port' 2>/dev/null)" || awg_p=""
++    mt_p="$(secrets_get '.telemt_mtproto.port' 2>/dev/null)" || mt_p=""
++
++    local reserved_list=(22 53 80 443 2019 2398 5355 8080 8081 9090 9091 10443)
++    local rp
++    for rp in "$ssh_p" "$awg_p" "$mt_p"; do
++        if [[ "$rp" =~ ^[0-9]+$ ]]; then
++            reserved_list+=("$rp")
++        fi
++    done
++
++    for rp in "${reserved_list[@]}"; do
++        if (( rp >= s && rp <= e )); then
++            return 1
++        fi
++    done
++
++    local live_lines="" live_ports="" lp
++    if [[ "$allow_self" -eq 1 ]]; then
++        live_lines="$(ss -H -tulnp 2>/dev/null | grep -v '"mita"' || true)"
++    else
++        live_lines="$(ss -H -tuln 2>/dev/null || true)"
++    fi
++    live_ports="$(awk '{print $5}' <<< "$live_lines" | sed -nE 's/.*:([0-9]+)$/\1/p' | sort -un)"
++
++    while IFS= read -r lp; do
++        [[ "$lp" =~ ^[0-9]+$ ]] || continue
++        if (( lp >= s && lp <= e )); then
++            return 1
++        fi
++    done <<< "$live_ports"
++
++    if declare -F ui_is_reserved_port >/dev/null 2>&1; then
++        local p
++        for (( p = s; p <= e; p++ )); do
++            if ui_is_reserved_port "$p"; then
++                return 1
++            fi
++        done
++    fi
++
+     return 0
+ }
+ 
+-_mieru_pick_random_port() {
+-    local other_p="${1:-0}"
+-    local tries=0 cand
+-    while (( tries < 80 )); do
+-        cand=$(( 20000 + (16#$(openssl rand -hex 2) % 40000) ))
+-        if _mieru_port_is_available "$cand" "$other_p"; then
+-            printf '%s' "$cand"
++_mieru_port_is_available() {
++    local p="$1"
++    local other_p="${2:-}"
++    _mieru_range_is_available "$p" "$other_p" 0 0
++}
++
++# Автоподбор свободного блока (по умолчанию 20 портов) вне ephemeral-диапазона Linux (32768-60999)
++# TCP: 20000-25999, UDP: 26000-31999
++_mieru_pick_random_range() {
++    local proto="${1:-tcp}"
++    local other_spec="${2:-}"
++    local size="${3:-20}"
++    local base_min=20000 base_max=25999
++
++    if [[ "$proto" == "udp" ]]; then
++        base_min=26000
++        base_max=31999
++    fi
++
++    local span=$(( base_max - base_min - size + 2 ))
++    (( span > 0 )) || return 1
++
++    local tries=0 offset cand_s cand_e cand_spec
++    while (( tries < 120 )); do
++        offset=$(( 16#$(openssl rand -hex 2) % span ))
++        cand_s=$(( base_min + offset ))
++        cand_e=$(( cand_s + size - 1 ))
++        cand_spec="${cand_s}-${cand_e}"
++        if _mieru_range_is_available "$cand_spec" "$other_spec" 0 1; then
++            printf '%s' "$cand_spec"
+             return 0
+         fi
+         tries=$((tries + 1))
+@@ -100,22 +211,22 @@
+     return 1
+ }
+ 
++# shellcheck disable=SC2120
+ _mieru_choose_transport_and_ports() {
++    local reconfigure="${1:-0}"
+     local cur_transport cur_tcp cur_udp
+     cur_transport="$(secrets_get '.mieru.transport')"
+-    cur_tcp="$(secrets_get '.mieru.tcp_port')"
+-    cur_udp="$(secrets_get '.mieru.udp_port')"
+-    [[ "$cur_tcp" == "null" ]] && cur_tcp=""
+-    [[ "$cur_udp" == "null" ]] && cur_udp=""
++    cur_tcp="$(_mieru_get_port_spec tcp)"
++    cur_udp="$(_mieru_get_port_spec udp)"
+ 
+-    if [[ -n "$cur_transport" && "$cur_transport" != "null" ]] && { [[ -n "$cur_tcp" ]] || [[ -n "$cur_udp" ]]; }; then
++    if [[ "$reconfigure" != "1" ]]         && [[ -n "$cur_transport" && "$cur_transport" != "null" ]]         && { [[ -n "$cur_tcp" ]] || [[ -n "$cur_udp" ]]; }; then
+         log_info "mieru" "Используются сохранённые параметры транспорта Mieru: ${cur_transport} (TCP=${cur_tcp:-нет}, UDP=${cur_udp:-нет})."
+         return 0
+     fi
+ 
+-    ui_header "Настройка транспорта и портов Mieru"
++    ui_header "Настройка транспорта и диапазонов портов Mieru"
+     printf 'Выберите транспортный режим Mieru:\n'
+-    printf '  1) TCP + UDP (два отдельных порта — рекомендуется)\n'
++    printf '  1) TCP + UDP (два непересекающихся диапазона портов — рекомендуется)\n'
+     printf '  2) Только TCP\n'
+     printf '  3) Только UDP\n'
+ 
+@@ -132,40 +243,42 @@
+         esac
+     done
+ 
+-    local tcp_port="" udp_port="" raw_in="" def_p=""
++    local tcp_spec="" udp_spec="" raw_in="" def_r=""
+     if [[ "$transport" == "TCP+UDP" || "$transport" == "TCP" ]]; then
+-        def_p="$(_mieru_pick_random_port 0)" || return 1
++        def_r="$(_mieru_pick_random_range tcp "" 20)" || return 1
+         while true; do
+-            printf '%bПорт TCP для Mieru [1025-65535, Enter = %s]: %b' "$UI_BOLD" "$def_p" "$UI_RESET"
++            printf '%bДиапазон портов TCP для Mieru [START-END, 2-100 портов, Enter = %s]: %b' "$UI_BOLD" "$def_r" "$UI_RESET"
+             IFS= read -r raw_in || return 1
+-            raw_in="${raw_in:-$def_p}"
+-            if _mieru_port_is_available "$raw_in" 0; then
+-                tcp_port="$raw_in"
++            raw_in="${raw_in:-$def_r}"
++            if _mieru_range_is_available "$raw_in" "" 1 1; then
++                tcp_spec="$raw_in"
+                 break
+             fi
+-            log_warning "mieru" "Порт '${raw_in}' недоступен или занят другим сервисом."
++            log_warning "mieru" "Диапазон '${raw_in}' некорректен (нужно START-END, 2..100 портов в 1025..65535) или пересекается с занятым портом."
+         done
+     fi
+ 
+     if [[ "$transport" == "TCP+UDP" || "$transport" == "UDP" ]]; then
+-        def_p="$(_mieru_pick_random_port "${tcp_port:-0}")" || return 1
++        def_r="$(_mieru_pick_random_range udp "${tcp_spec}" 20)" || return 1
+         while true; do
+-            printf '%bПорт UDP для Mieru [1025-65535, Enter = %s]: %b' "$UI_BOLD" "$def_p" "$UI_RESET"
++            printf '%bДиапазон портов UDP для Mieru [START-END, 2-100 портов, Enter = %s]: %b' "$UI_BOLD" "$def_r" "$UI_RESET"
+             IFS= read -r raw_in || return 1
+-            raw_in="${raw_in:-$def_p}"
+-            if _mieru_port_is_available "$raw_in" "${tcp_port:-0}"; then
+-                udp_port="$raw_in"
++            raw_in="${raw_in:-$def_r}"
++            if _mieru_range_is_available "$raw_in" "${tcp_spec}" 1 1; then
++                udp_spec="$raw_in"
+                 break
+             fi
+-            log_warning "mieru" "Порт '${raw_in}' недоступен или занят."
++            log_warning "mieru" "Диапазон '${raw_in}' некорректен (нужно START-END, 2..100 портов в 1025..65535) или пересекается с TCP/занятым портом."
+         done
+     fi
+ 
+     secrets_update_jq '
+         .mieru.transport = $tr
+-        | .mieru.tcp_port = (if $tp != "" then ($tp | tonumber) else null end)
+-        | .mieru.udp_port = (if $up != "" then ($up | tonumber) else null end)
+-    ' --arg tr "$transport" --arg tp "$tcp_port" --arg up "$udp_port"
++        | .mieru.tcp_port_range = (if $tp != "" then $tp else null end)
++        | .mieru.udp_port_range = (if $up != "" then $up else null end)
++        | .mieru.tcp_port = (if ($tp | test("^[0-9]+$")) then ($tp | tonumber) else null end)
++        | .mieru.udp_port = (if ($up | test("^[0-9]+$")) then ($up | tonumber) else null end)
++    ' --arg tr "$transport" --arg tp "$tcp_spec" --arg up "$udp_spec"
+ }
+ 
+ _mieru_choose_egress_policy() {
+@@ -310,12 +423,10 @@
+     m_user="$(secrets_get '.mieru.user')"
+     m_pass="$(secrets_get '.mieru.password')"
+     m_tr="$(secrets_get '.mieru.transport')"
+-    m_tcp="$(secrets_get '.mieru.tcp_port')"
+-    m_udp="$(secrets_get '.mieru.udp_port')"
++    m_tcp="$(_mieru_get_port_spec tcp)"
++    m_udp="$(_mieru_get_port_spec udp)"
+     m_mtu="$(secrets_get '.mieru.mtu')"
+     m_egress="$(secrets_get '.mieru.egress_mode')"
+-    [[ "$m_tcp" == "null" ]] && m_tcp=""
+-    [[ "$m_udp" == "null" ]] && m_udp=""
+     [[ -z "$m_mtu" || "$m_mtu" == "null" ]] && m_mtu="1400"
+     [[ -z "$m_egress" || "$m_egress" == "null" ]] && m_egress="direct"
+ 
+@@ -349,9 +460,13 @@
+             --arg sp "$s_pass" '
+             {
+                 portBindings: (
+-                    (if ($tcp != "" and ($tr == "TCP+UDP" or $tr == "TCP")) then [{port: ($tcp | tonumber), protocol: "TCP"}] else [] end)
++                    (if ($tcp != "" and ($tr == "TCP+UDP" or $tr == "TCP")) then
++                        [if ($tcp | contains("-")) then {portRange: $tcp, protocol: "TCP"} else {port: ($tcp | tonumber), protocol: "TCP"} end]
++                    else [] end)
+                     +
+-                    (if ($udp != "" and ($tr == "TCP+UDP" or $tr == "UDP")) then [{port: ($udp | tonumber), protocol: "UDP"}] else [] end)
++                    (if ($udp != "" and ($tr == "TCP+UDP" or $tr == "UDP")) then
++                        [if ($udp | contains("-")) then {portRange: $udp, protocol: "UDP"} else {port: ($udp | tonumber), protocol: "UDP"} end]
++                    else [] end)
+                 ),
+                 users: [
+                     {
+@@ -400,10 +515,8 @@
+ _mieru_apply_firewall() {
+     local m_tr m_tcp m_udp
+     m_tr="$(secrets_get '.mieru.transport')"
+-    m_tcp="$(secrets_get '.mieru.tcp_port')"
+-    m_udp="$(secrets_get '.mieru.udp_port')"
+-    [[ "$m_tcp" == "null" ]] && m_tcp=""
+-    [[ "$m_udp" == "null" ]] && m_udp=""
++    m_tcp="$(_mieru_get_port_spec tcp)"
++    m_udp="$(_mieru_get_port_spec udp)"
+ 
+     local rules=()
+     if [[ -n "$m_tcp" && ( "$m_tr" == "TCP+UDP" || "$m_tr" == "TCP" ) ]]; then
+@@ -519,13 +632,39 @@
+     fi
+ }
+ 
++_mieru_verify_port_spec() {
++    local proto="$1"
++    local spec="$2"
++    local parsed s e expected bound=0 lp ss_out=""
++    parsed="$(_mieru_parse_port_spec "$spec" 0)" || return 1
++    read -r s e <<< "$parsed"
++    expected=$(( e - s + 1 ))
++
++    if [[ "$proto" == "tcp" ]]; then
++        tx_verify_tcp_port "$s" || return 1
++        tx_verify_tcp_port "$e" || return 1
++        ss_out="$(ss -H -tln 2>/dev/null | awk '{print $4}' | sed -nE 's/.*:([0-9]+)$/\1/p' | sort -un)"
++    else
++        tx_verify_udp_port "$s" || return 1
++        tx_verify_udp_port "$e" || return 1
++        ss_out="$(ss -H -uln 2>/dev/null | awk '{print $4}' | sed -nE 's/.*:([0-9]+)$/\1/p' | sort -un)"
++    fi
++
++    while IFS= read -r lp; do
++        [[ -z "$lp" ]] && continue
++        if (( lp >= s && lp <= e )); then
++            bound=$((bound + 1))
++        fi
++    done <<< "$ss_out"
++
++    (( bound >= expected ))
++}
++
+ _mieru_verify_ready() {
+     local m_tr m_tcp m_udp
+     m_tr="$(secrets_get '.mieru.transport')"
+-    m_tcp="$(secrets_get '.mieru.tcp_port')"
+-    m_udp="$(secrets_get '.mieru.udp_port')"
+-    [[ "$m_tcp" == "null" ]] && m_tcp=""
+-    [[ "$m_udp" == "null" ]] && m_udp=""
++    m_tcp="$(_mieru_get_port_spec tcp)"
++    m_udp="$(_mieru_get_port_spec udp)"
+ 
+     local wait_i=0 ready=0 st_out=""
+     while (( wait_i < 15 )); do
+@@ -534,10 +673,10 @@
+             if grep -Fq 'RUNNING' <<< "$st_out"; then
+                 local ports_ok=1
+                 if [[ -n "$m_tcp" && ( "$m_tr" == "TCP+UDP" || "$m_tr" == "TCP" ) ]]; then
+-                    tx_verify_tcp_port "$m_tcp" || ports_ok=0
++                    _mieru_verify_port_spec tcp "$m_tcp" || ports_ok=0
+                 fi
+                 if [[ -n "$m_udp" && ( "$m_tr" == "TCP+UDP" || "$m_tr" == "UDP" ) ]]; then
+-                    tx_verify_udp_port "$m_udp" || ports_ok=0
++                    _mieru_verify_port_spec udp "$m_udp" || ports_ok=0
+                 fi
+                 if [[ "$ports_ok" -eq 1 ]]; then
+                     ready=1
+@@ -562,11 +701,9 @@
+     m_user="$(secrets_get '.mieru.user')"
+     m_pass="$(secrets_get '.mieru.password')"
+     m_tr="$(secrets_get '.mieru.transport')"
+-    m_tcp="$(secrets_get '.mieru.tcp_port')"
+-    m_udp="$(secrets_get '.mieru.udp_port')"
++    m_tcp="$(_mieru_get_port_spec tcp)"
++    m_udp="$(_mieru_get_port_spec udp)"
+     m_mtu="$(secrets_get '.mieru.mtu')"
+-    [[ "$m_tcp" == "null" ]] && m_tcp=""
+-    [[ "$m_udp" == "null" ]] && m_udp=""
+     [[ -z "$m_mtu" || "$m_mtu" == "null" ]] && m_mtu="1400"
+ 
+     [[ -n "$pub_ip" && -n "$m_user" && -n "$m_pass" ]] || return 1
+@@ -599,11 +736,13 @@
+ }
+ 
+ # Установка и настройка изолированного стека Mieru
++# shellcheck disable=SC2120
+ mieru_install_and_configure() {
++    local reconfigure_ports="${1:-0}"
+     _mieru_check_time_sync
+     _mieru_ensure_user_and_dirs
+     secrets_ensure_mieru || return 1
+-    _mieru_choose_transport_and_ports || return 1
++    _mieru_choose_transport_and_ports "$reconfigure_ports" || return 1
+     _mieru_choose_egress_policy || return 1
+     mieru_install_binary 0 || return 1
+ 
+@@ -678,18 +817,18 @@
+ 
+     local m_tr m_tcp m_udp m_egress
+     m_tr="$(secrets_get '.mieru.transport')"
+-    m_tcp="$(secrets_get '.mieru.tcp_port')"
+-    m_udp="$(secrets_get '.mieru.udp_port')"
++    m_tcp="$(_mieru_get_port_spec tcp)"
++    m_udp="$(_mieru_get_port_spec udp)"
+     m_egress="$(secrets_get '.mieru.egress_mode')"
+-    [[ "$m_tcp" == "null" ]] && m_tcp=""
+-    [[ "$m_udp" == "null" ]] && m_udp=""
+ 
+     state_update_jq '
+         .proxy.components.mieru = "installed"
+         | .components.mieru = ((.components.mieru // {}) + {
+             transport: $tr,
+-            tcp_port: (if $tp != "" then ($tp | tonumber) else null end),
+-            udp_port: (if $up != "" then ($up | tonumber) else null end),
++            tcp_port_range: (if $tp != "" then $tp else null end),
++            udp_port_range: (if $up != "" then $up else null end),
++            tcp_port: (if ($tp | test("^[0-9]+$")) then ($tp | tonumber) else null end),
++            udp_port: (if ($up | test("^[0-9]+$")) then ($up | tonumber) else null end),
+             egress: $eg
+         })
+     ' --arg tr "$m_tr" --arg tp "$m_tcp" --arg up "$m_udp" --arg eg "${m_egress:-direct}"
+@@ -733,15 +872,13 @@
+     svc_st="$(systemctl is-active mita.service 2>/dev/null || echo "inactive")"
+     m_tr="$(secrets_get '.mieru.transport')"
+     m_eg="$(secrets_get '.mieru.egress_mode')"
+-    m_tcp="$(secrets_get '.mieru.tcp_port')"
+-    m_udp="$(secrets_get '.mieru.udp_port')"
+-    [[ "$m_tcp" == "null" ]] && m_tcp=""
+-    [[ "$m_udp" == "null" ]] && m_udp=""
++    m_tcp="$(_mieru_get_port_spec tcp)"
++    m_udp="$(_mieru_get_port_spec udp)"
+ 
+     printf '  Служба mita.service:   %s\n' "$svc_st"
+     printf '  Бинарник:              %s\n' "$( [[ -x "$OMEGA_MIERU_BIN" ]] && echo "$OMEGA_MIERU_BIN" || echo "не установлен" )"
+     printf '  Транспорт / egress:    %s / %s\n' "${m_tr:--}" "${m_eg:--}"
+-    printf '  Порты (TCP / UDP):     %s / %s\n' "${m_tcp:-нет}" "${m_udp:-нет}"
++    printf '  Диапазоны (TCP / UDP): %s / %s\n' "${m_tcp:-нет}" "${m_udp:-нет}"
+     if [[ -S "$OMEGA_MIERU_SOCK" ]]; then
+         printf '  Статус демона mita:\n'
+         _mieru_cli status 2>/dev/null | sed 's/^/    /' || true
+@@ -784,11 +921,15 @@
+     local bak_id
+     backup_create "pre-reinstall-mieru" bak_id || return 1
+ 
+-    if ui_confirm "Сбросить текущие порты, пароль и политику egress Mieru (выбрать заново)?" "N"; then
++    local reconf_ports=0
++    if ui_confirm "Сбросить текущие диапазоны портов, пароль и политику egress Mieru (выбрать заново)?" "N"; then
+         secrets_update_jq 'del(.mieru)'
++        reconf_ports=1
++    elif ui_confirm "Изменить только транспорт / диапазоны портов Mieru (пароль и egress сохранятся)?" "N"; then
++        reconf_ports=1
+     fi
+ 
+-    if ! mieru_install_and_configure; then
++    if ! mieru_install_and_configure "$reconf_ports"; then
+         log_error "mieru" "Переустановка Mieru завершилась ошибкой. Восстановление из снимка ${bak_id}..."
+         backup_restore "$bak_id" && mieru_restart || true
+         return 1
+--- a/modules/telemt_mtproto.sh
++++ b/modules/telemt_mtproto.sh
+@@ -49,11 +49,13 @@
+         return 1
+     fi
+ 
+-    local ssh_p="" awg_p="" m_tcp="" m_udp="" self_p=""
++    local ssh_p="" awg_p="" m_tcp="" m_udp="" m_tcp_r="" m_udp_r="" self_p=""
+     ssh_p="$(state_get '.init.ssh_port' '' 2>/dev/null)" || ssh_p=""
+     awg_p="$(secrets_get '.amneziawg.port' 2>/dev/null)" || awg_p=""
+     m_tcp="$(secrets_get '.mieru.tcp_port' 2>/dev/null)" || m_tcp=""
+     m_udp="$(secrets_get '.mieru.udp_port' 2>/dev/null)" || m_udp=""
++    m_tcp_r="$(secrets_get '.mieru.tcp_port_range' 2>/dev/null)" || m_tcp_r=""
++    m_udp_r="$(secrets_get '.mieru.udp_port_range' 2>/dev/null)" || m_udp_r=""
+     self_p="$(secrets_get '.telemt_mtproto.port' 2>/dev/null)" || self_p=""
+ 
+     local reserved
+@@ -63,6 +65,17 @@
+         fi
+     done
+ 
++    local r_spec rs re
++    for r_spec in "$m_tcp_r" "$m_udp_r"; do
++        if [[ "$r_spec" =~ ^([0-9]+)-([0-9]+)$ ]]; then
++            rs="${BASH_REMATCH[1]}"
++            re="${BASH_REMATCH[2]}"
++            if (( port >= rs && port <= re )); then
++                return 1
++            fi
++        fi
++    done
++
+     if [[ "$allow_self" -eq 1 && -n "$self_p" && "$self_p" != "null" && "$port" == "$self_p" ]]; then
+         return 0
+     fi
+--- a/modules/maintenance.sh
++++ b/modules/maintenance.sh
+@@ -681,8 +681,10 @@
+     if protocols_is_enabled mieru; then
+         local m_tr m_tcp m_udp m_eg
+         m_tr="$(secrets_get '.mieru.transport')"
+-        m_tcp="$(secrets_get '.mieru.tcp_port')"
+-        m_udp="$(secrets_get '.mieru.udp_port')"
++        m_tcp="$(secrets_get '.mieru.tcp_port_range')"
++        [[ -z "$m_tcp" || "$m_tcp" == "null" ]] && m_tcp="$(secrets_get '.mieru.tcp_port')"
++        m_udp="$(secrets_get '.mieru.udp_port_range')"
++        [[ -z "$m_udp" || "$m_udp" == "null" ]] && m_udp="$(secrets_get '.mieru.udp_port')"
+         m_eg="$(secrets_get '.mieru.egress_mode')"
+         [[ "$m_tcp" == "null" ]] && m_tcp=""
+         [[ "$m_udp" == "null" ]] && m_udp=""
+--- a/docs/MIERU.md
++++ b/docs/MIERU.md
+@@ -1,4 +1,4 @@
+-# Интеграция Mieru в Omega_Proxy v1.0.0-rc3
++# Интеграция Mieru в Omega_Proxy v1.0.0-rc5
+ 
+ ## 1. Архитектура и изоляция
+ 
+@@ -14,7 +14,7 @@
+ 
+ ## 2. Поддерживаемые режимы
+ 
+-- **Транспорт и порты:** `TCP + UDP` (два отдельных порта), только `TCP` или только `UDP` в диапазоне `1025–65535` с автоматической проверкой отсутствия конфликтов со службами ОС, SSH и AmneziaWG.
++- **Транспорт и диапазоны портов (`portRange`):** `TCP + UDP` (два непересекающихся диапазона), только `TCP` или только `UDP`. Автоподбор выделяет свободный блок из **20 портов** вне системного ephemeral-диапазона Linux (`32768–60999`): `20000–25999` для TCP и `26000–31999` для UDP. Поддерживается ручной ввод `START-END` (от 2 до 100 портов в `1025–65535`) с полной проверкой пересечений со службами ОС, SSH, AmneziaWG, TeleMT MTProto и парным диапазоном Mieru; сохранена обратная совместимость со старыми одиночными портами `1.0.0-rc4`.
+ - **Политика исходящего трафика (`egress`):**
+   - `direct` — прямой выход с VPS (полная независимость от Xray);
+   - `xray_socks5` — маршрутизация через локальный Xray SOCKS5 `127.0.0.1:10443` (сохраняются правила `BLOCK РФ`).
+@@ -22,8 +22,8 @@
+ 
+ ## 3. Клиентские подключения и веб-портал
+ 
+-При активном Mieru на веб-портале открывается вкладка **Mieru**, содержащая:
+-- раздельные именованные ссылки `mierus://...#Omega-Mieru-TCP` и `mierus://...#Omega-Mieru-UDP` с отдельными QR-кодами;
++При активном Mieru на веб-портале в разделе **NaiveProxy / Mieru** публикуются:
++- раздельные именованные ссылки `mierus://...?port=START-END&...#Omega-Mieru-TCP` и `mierus://...?port=START-END&...#Omega-Mieru-UDP` с отдельными QR-кодами;
+ - готовый JSON-конфиг `client_config.json` для официального клиента `mieru`;
+ - автоматическое добавление раздельных именованных ссылок `Omega-Mieru-TCP` / `Omega-Mieru-UDP` в Base64-подписку **Karing** (`/sub/<token>`). JSON-подписка **HAPP** не изменяется.
+ 

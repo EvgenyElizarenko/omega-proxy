@@ -1,0 +1,108 @@
+--- a/core/acme.sh
++++ b/core/acme.sh
+@@ -4,5 +4,10 @@
+ # Установка официального бинарника go-acme/lego с проверкой SHA-256
+ acme_install_lego() {
++    if [[ -x "$OMEGA_LEGO_BIN" && "${1:-}" != "--force" ]]; then
++        log_info "acme" "Бинарник lego уже установлен (${OMEGA_LEGO_BIN}) — пропуск загрузки."
++        return 0
++    fi
++
+     local stage_dir release_json tag tar_url sum_url tar_name sum_name expected_line
+     stage_dir="$(mktemp -d "${OMEGA_RUN_DIR}/lego.XXXXXX")"
+     chmod 0700 "$stage_dir"
+@@ -143,9 +148,10 @@
+         export "\${k}=\${v}"
+     done < "\$ENV_FILE"
+-    "\$LEGO_BIN" --accept-tos --email "\$EMAIL" --path "\$ACME_DIR" \
++    "\$LEGO_BIN" run --ipv4only --accept-tos --email "\$EMAIL" --path "\$ACME_DIR" \
++        --cert.name "\$BASE_DOMAIN" \
+         --dns "\$PROVIDER" \
+         --dns.resolvers 1.1.1.1:53 --dns.resolvers 8.8.8.8:53 \
+         --domains "\$BASE_DOMAIN" --domains "*.\$BASE_DOMAIN" \
+-        renew --days 30 --no-random-sleep
++        --renew-days 30 --no-random-sleep
+ )
+ 
+@@ -329,24 +335,34 @@
+     # Запись секретных API-токенов строго в /etc/omega-proxy/secrets/dns-api.env (0600 root:root)
+     secrets_init_storage
+-    local tmp_env var_name var_val
+-    tmp_env="$(mktemp "${OMEGA_SECRETS_DIR}/.dns-api.XXXXXX")"
+-    chmod 0600 "$tmp_env"
+-    chown root:root "$tmp_env"
+-
+-    for var_name in "${env_vars[@]}"; do
+-        if [[ ! "$var_name" =~ ^[A-Z0-9_]+$ ]]; then
+-            rm -f "$tmp_env"
+-            log_error "acme" "Недопустимое имя переменной '${var_name}'."
+-            return 1
+-        fi
+-        printf '%bВведите значение %s (ввод скрыт): %b' "$UI_BOLD" "$var_name" "$UI_RESET"
+-        IFS= read -rs var_val || { rm -f "$tmp_env"; return 1; }
+-        printf '\n'
+-        printf '%s=%s\n' "$var_name" "$var_val" >> "$tmp_env"
+-        var_val=""
+-    done
+-    mv -f "$tmp_env" "$OMEGA_DNS_ENV_FILE"
+-    chmod 0600 "$OMEGA_DNS_ENV_FILE"
+-    chown root:root "$OMEGA_DNS_ENV_FILE"
++    local reuse_env=0
++    if [[ -s "$OMEGA_DNS_ENV_FILE" ]]; then
++        log_info "acme" "Обнаружен сохранённый файл API-токена (${OMEGA_DNS_ENV_FILE})."
++        if ui_confirm "Использовать уже сохранённый DNS API-токен?" "Y"; then
++            reuse_env=1
++        fi
++    fi
++
++    if [[ "$reuse_env" -eq 0 ]]; then
++        local tmp_env var_name var_val
++        tmp_env="$(mktemp "${OMEGA_SECRETS_DIR}/.dns-api.XXXXXX")"
++        chmod 0600 "$tmp_env"
++        chown root:root "$tmp_env"
++
++        for var_name in "${env_vars[@]}"; do
++            if [[ ! "$var_name" =~ ^[A-Z0-9_]+$ ]]; then
++                rm -f "$tmp_env"
++                log_error "acme" "Недопустимое имя переменной '${var_name}'."
++                return 1
++            fi
++            printf '%bВведите значение %s (ввод скрыт): %b' "$UI_BOLD" "$var_name" "$UI_RESET"
++            IFS= read -rs var_val || { rm -f "$tmp_env"; return 1; }
++            printf '\n'
++            printf '%s=%s\n' "$var_name" "$var_val" >> "$tmp_env"
++            var_val=""
++        done
++        mv -f "$tmp_env" "$OMEGA_DNS_ENV_FILE"
++        chmod 0600 "$OMEGA_DNS_ENV_FILE"
++        chown root:root "$OMEGA_DNS_ENV_FILE"
++    fi
+ 
+     mkdir -p "$OMEGA_ACME_DIR"
+@@ -355,14 +371,16 @@
+ 
+     log_info "acme" "Выпуск wildcard-сертификата (${base_domain}, *.${base_domain}) через DNS-01 (${provider})..."
+-    if ! _acme_run_lego_with_env "$OMEGA_DNS_ENV_FILE" \
+-        --accept-tos \
+-        --email "$acme_email" \
+-        --path "$OMEGA_ACME_DIR" \
+-        --dns "$provider" \
+-        --dns.resolvers 1.1.1.1:53 \
+-        --dns.resolvers 8.8.8.8:53 \
+-        --domains "$base_domain" \
+-        --domains "*.${base_domain}" \
+-        run; then
++    if ! _acme_run_lego_with_env "$OMEGA_DNS_ENV_FILE" \
++        run \
++        --ipv4only \
++        --accept-tos \
++        --email "$acme_email" \
++        --path "$OMEGA_ACME_DIR" \
++        --cert.name "$base_domain" \
++        --dns "$provider" \
++        --dns.resolvers 1.1.1.1:53 \
++        --dns.resolvers 8.8.8.8:53 \
++        --domains "$base_domain" \
++        --domains "*.${base_domain}"; then
+         log_error_report \
+             "Этап 5.1 — ACME DNS-01" \

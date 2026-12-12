@@ -1,0 +1,43 @@
+--- a/modules/init_server.sh
++++ b/modules/init_server.sh
+@@ -505,8 +505,12 @@
+     [[ "$new_port" != "$old_port" ]] && dual_ports="${old_port}, ${new_port}"
+ 
+     _init_write_nftables "$dual_ports"
+-    nft -f "$OMEGA_NFT_CONF"
+     systemctl enable nftables.service >/dev/null 2>&1
++    if systemctl is-active --quiet nftables.service; then
++        systemctl reload nftables.service
++    else
++        systemctl start nftables.service
++    fi
+     log_success "init" "Firewall nftables активирован (временно открыты порты SSH: ${dual_ports})."
+ 
+     mkdir -p /etc/ssh/sshd_config.d
+@@ -612,7 +616,11 @@
+     # Фаза 3: закрываем старый порт в nftables (оставляем только новый)
+     if [[ "$new_port" != "$old_port" ]]; then
+         _init_write_nftables "$new_port"
+-        nft -f "$OMEGA_NFT_CONF"
++        if systemctl is-active --quiet nftables.service; then
++            systemctl reload nftables.service
++        else
++            systemctl start nftables.service
++        fi
+         log_success "init" "Старый SSH-порт ${old_port} закрыт в nftables. Активен только порт ${new_port}/tcp."
+     fi
+ 
+@@ -780,6 +788,13 @@
+     # Финальная проверка перед переносом
+     log_info "init" "Проверка готовности SSH, sudo и nftables перед переносом..."
+     systemctl is-active --quiet ssh.service || { log_error "init" "ssh.service не активен!"; return 1; }
++    if ! systemctl is-active --quiet nftables.service && [[ -f "$OMEGA_NFT_CONF" ]] && nft -c -f "$OMEGA_NFT_CONF"; then
++        log_warning "init" "nftables.service не запущен в systemd — активируем службу..."
++        systemctl enable --now nftables.service >/dev/null 2>&1
++        if systemctl is-active --quiet fail2ban.service; then
++            systemctl restart fail2ban.service
++        fi
++    fi
+     systemctl is-active --quiet nftables.service || { log_error "init" "nftables.service не активен!"; return 1; }
+     sudo -l -U "$username" >/dev/null 2>&1 || { log_error "init" "sudo для '${username}' не прошёл проверку!"; return 1; }
+ 

@@ -1,0 +1,153 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -5,3 +5,3 @@
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="0.5.3-stage5.3"
++readonly OMEGA_VERSION="0.5.4-stage5.4"
+ readonly OMEGA_SCHEMA_VERSION=1
+@@ -25,4 +25,13 @@
+ readonly OMEGA_XRAY_SOCK="/run/xray/xhttp.sock"
+ readonly OMEGA_XRAY_GEO_UPDATER="/usr/local/libexec/omega-xray-geodata-update.sh"
++readonly OMEGA_AWG_IFACE="awg0"
++readonly OMEGA_AWG_DIR="/etc/amnezia/amneziawg"
++readonly OMEGA_AWG_CONF="/etc/amnezia/amneziawg/awg0.conf"
++readonly OMEGA_AWG_SUBNET="10.88.0.0/24"
++readonly OMEGA_AWG_SERVER_IP="10.88.0.1/24"
++readonly OMEGA_AWG_CLIENT_IP="10.88.0.2/32"
++readonly OMEGA_AWG_KEYRING="/etc/apt/keyrings/amnezia-ppa.gpg"
++readonly OMEGA_AWG_PPA_FPR="75C9DD72C799870E310542E24166F2C257290828"
++readonly OMEGA_AWG_DKMS_HOOK="/etc/kernel/postinst.d/99-omega-awg-dkms-check"
+ readonly OMEGA_CADDY_BIN="/usr/local/bin/caddy"
+ readonly OMEGA_CADDY_ETC_DIR="/etc/caddy"
+--- a/core/secrets.sh
++++ b/core/secrets.sh
+@@ -186,3 +186,81 @@
+     s_pass="$(secrets_gen_alnum 32)"
+     secrets_update_jq '.xray_socks = {user: $u, pass: $p}' --arg u "$s_user" --arg p "$s_pass"
+ }
++
++_secrets_rand_int() {
++    local min="$1" max="$2"
++    local span=$(( max - min + 1 ))
++    local raw
++    raw=$(( 16#$(openssl rand -hex 4) ))
++    printf '%d' $(( (raw % span) + min ))
++}
++
++# Гарантирует наличие ключей и параметров обфускации AmneziaWG 3.1 (не перезаписывает без --rotate)
++# shellcheck disable=SC2120
++secrets_ensure_amneziawg() {
++    local awg_port="${1:-}"
++    local rotate="${2:-}"
++    secrets_init_vault
++    if [[ "$rotate" != "--rotate" \
++        && -n "$(secrets_get '.amneziawg.server_private_key')" \
++        && -n "$(secrets_get '.amneziawg.client_private_key')" \
++        && -n "$(secrets_get '.amneziawg.header_protection_key')" \
++        && -n "$(secrets_get '.amneziawg.port')" ]]; then
++        return 0
++    fi
++
++    if [[ -z "$awg_port" ]]; then
++        awg_port="$(_secrets_rand_int 20000 55000)"
++    fi
++
++    local srv_priv srv_pub cli_priv cli_pub psk hp_key cfg_name
++    srv_priv="$(awg genkey)"
++    srv_pub="$(printf '%s' "$srv_priv" | awg pubkey)"
++    cli_priv="$(awg genkey)"
++    cli_pub="$(printf '%s' "$cli_priv" | awg pubkey)"
++    psk="$(awg genpsk)"
++    hp_key="$(awg genkey)"
++    cfg_name="$(secrets_gen_alnum 25)"
++
++    local jc jmin jmax s_val h1_s h1_e h2_s h2_e h3_s h3_e h4_s h4_e
++    jc="$(_secrets_rand_int 4 8)"
++    jmin="$(_secrets_rand_int 40 70)"
++    jmax="$(_secrets_rand_int 220 460)"
++    # Единый S1-S4 >= 12 (обязательно для HeaderProtectionKey + рекомендация для RandomTrailers)
++    s_val="$(_secrets_rand_int 16 32)"
++
++    # 4 гарантированно непересекающихся диапазона H1-H4
++    h1_s="$(_secrets_rand_int 100000000 400000000)";  h1_e=$(( h1_s + $(_secrets_rand_int 5000 45000) ))
++    h2_s="$(_secrets_rand_int 550000000 900000000)";  h2_e=$(( h2_s + $(_secrets_rand_int 5000 45000) ))
++    h3_s="$(_secrets_rand_int 1050000000 1400000000)"; h3_e=$(( h3_s + $(_secrets_rand_int 5000 45000) ))
++    h4_s="$(_secrets_rand_int 1550000000 1900000000)"; h4_e=$(( h4_s + $(_secrets_rand_int 5000 45000) ))
++
++    local i1_pkt="<b 0xc000000001><r 32><t><r 24>"
++
++    secrets_update_jq '.amneziawg = {
++        port: ($port | tonumber),
++        server_private_key: $sp,
++        server_public_key: $spub,
++        client_private_key: $cp,
++        client_public_key: $cpub,
++        preshared_key: $psk,
++        header_protection_key: $hpk,
++        jc: ($jc | tonumber),
++        jmin: ($jmin | tonumber),
++        jmax: ($jmax | tonumber),
++        s1: ($s | tonumber),
++        s2: ($s | tonumber),
++        s3: ($s | tonumber),
++        s4: ($s | tonumber),
++        h1: $h1, h2: $h2, h3: $h3, h4: $h4,
++        content_padding_addition: "16-64",
++        i1: $i1,
++        config_name: $cn
++    }' \
++        --arg port "$awg_port" --arg sp "$srv_priv" --arg spub "$srv_pub" \
++        --arg cp "$cli_priv" --arg cpub "$cli_pub" --arg psk "$psk" --arg hpk "$hp_key" \
++        --arg jc "$jc" --arg jmin "$jmin" --arg jmax "$jmax" --arg s "$s_val" \
++        --arg h1 "${h1_s}-${h1_e}" --arg h2 "${h2_s}-${h2_e}" \
++        --arg h3 "${h3_s}-${h3_e}" --arg h4 "${h4_s}-${h4_e}" \
++        --arg i1 "$i1_pkt" --arg cn "$cfg_name"
++}
+--- a/modules/caddy.sh
++++ b/modules/caddy.sh
+@@ -255,6 +255,7 @@
+         reverse_proxy unix//run/xray/xhttp.sock {
+             flush_interval -1
+             header_up X-Real-IP {remote_host}
++            header_down -Via
+             transport http {
+                 versions h2c 2
+             }
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -25,4 +25,5 @@
+     "core/acme.sh" \
+     "modules/caddy.sh" \
+     "modules/xray.sh" \
++    "modules/amneziawg.sh" \
+     "modules/init_server.sh"; do
+@@ -59,4 +60,6 @@
+ # shellcheck source=modules/xray.sh
+ source "${OMEGA_ROOT}/modules/xray.sh"
++# shellcheck source=modules/amneziawg.sh
++source "${OMEGA_ROOT}/modules/amneziawg.sh"
+ # shellcheck source=modules/init_server.sh
+ source "${OMEGA_ROOT}/modules/init_server.sh"
+@@ -95,3 +98,3 @@
+     if [[ "$init_status" == "completed" ]]; then
+-        st_install="${UI_CYAN}[доступно — Этап 5.3: фундамент + Caddy + Xray]${UI_RESET}"
++        st_install="${UI_CYAN}[доступно — Этап 5.4: фундамент + Caddy + Xray + AmneziaWG 3.1]${UI_RESET}"
+     else
+@@ -146,8 +149,9 @@
+-                    ui_print_plan "Этап 5.3 — Фундамент + Caddy/NaiveProxy + Xray (XHTTP + Hysteria 2 + BLOCK)" \
++                    ui_print_plan "Этап 5.4 — Фундамент + Caddy + Xray + AmneziaWG 3.1 (DKMS)" \
+                         "Проверка RAM и настройка защищённого /swapfile 2 ГБ (если RAM < 2 ГБ)" \
+                         "Создание контрольной шифрованной резервной копии (age + SHA-256)" \
+                         "Проверка или настройка доменов, поддоменов и ACME TLS" \
+                         "Сборка единого Caddy + klzgrad/forwardproxy@naive через xcaddy и официальный Go (SHA-256)" \
+                         "Настройка Caddy + NaiveProxy (80/443 TCP; 443 UDP свободен)" \
+-                        "Установка Xray-core (SHA-256) + VLESS XHTTP (UDS + vlessenc) + Hysteria 2 (443/UDP + salamander) + BLOCK РФ + автообновление geo-баз"
+-                    if ui_confirm "Приступить к установке Этапа 5.3?" "Y"; then
++                        "Установка Xray-core (SHA-256) + VLESS XHTTP (UDS + vlessenc) + Hysteria 2 (443/UDP + salamander) + BLOCK РФ + автообновление geo-баз" \
++                        "Установка AmneziaWG 3.1 DKMS (PPA signed-by, MTU 1280, nftables NAT/MSS, kernel/postinst.d сторож)"
++                    if ui_confirm "Приступить к установке Этапа 5.4?" "Y"; then
+@@ -170,3 +174,4 @@
+                         caddy_install_and_configure
+                         xray_install_and_configure
++                        amneziawg_install_and_configure
+                     fi

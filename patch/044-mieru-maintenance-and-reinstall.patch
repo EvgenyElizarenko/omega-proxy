@@ -1,0 +1,195 @@
+--- a/modules/maintenance.sh
++++ b/modules/maintenance.sh
+@@ -64,6 +64,7 @@
+     local svcs=(caddy.service xray.service)
+     protocols_is_enabled amneziawg && svcs+=(awg-quick@awg0.service)
+     protocols_is_enabled telemt && svcs+=(telemt.service tproxy-server.service)
++    protocols_is_enabled mieru && svcs+=(mita.service)
+     svcs+=(omega-portal.service nftables.service fail2ban.service)
+     local svc st
+     for svc in "${svcs[@]}"; do
+@@ -296,10 +297,11 @@
+         printf '  4. NaiveProxy (логин и пароль forwardproxy)\n'
+         printf '  5. AmneziaWG 3.1 (ключи сервера/клиента, PSK, HeaderProtectionKey)\n'
+         printf '  6. TeleMT (секрет, base_path, внутренний SOCKS5 Xray)\n'
+-        printf '  7. Полная ротация ВСЕХ протоколов и токена портала\n'
++        printf '  7. Mieru (логин и пароль Mieru)\n'
++        printf '  8. Полная ротация ВСЕХ протоколов и токена портала\n'
+         printf '  0. Назад\n'
+         ui_line
+-        printf '%bВыберите раздел [0-7]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите раздел [0-8]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r r_choice || return 0
+ 
+         case "$r_choice" in
+@@ -363,6 +365,18 @@
+                 ui_pause
+                 ;;
+             7)
++                if ! protocols_is_enabled mieru; then
++                    log_warning "maintenance" "Протокол Mieru не установлен на этом сервере."
++                elif ui_confirm "Ротировать учётные данные Mieru (порты и egress сохранятся)?" "N"; then
++                    backup_create "pre-rotate-mieru" >/dev/null || return 1
++                    secrets_ensure_mieru --rotate || return 1
++                    if mieru_install_and_configure && portal_install_and_configure; then
++                        log_success "maintenance" "Ключи Mieru ротированы и синхронизированы с порталом и подпиской Karing."
++                    fi
++                fi
++                ui_pause
++                ;;
++            8)
+                 if ui_confirm "Выполнить ПОЛНУЮ ротацию ключей всех установленных протоколов и токена подписок портала?" "N"; then
+                     local cur_u cur_p
+                     cur_u="$(secrets_get '.portal.user')"
+@@ -379,9 +393,11 @@
+                         _portal_sanitize_awg_i1
+                     fi
+                     protocols_is_enabled telemt && { secrets_ensure_telemt --rotate || return 1; }
++                    protocols_is_enabled mieru && { secrets_ensure_mieru --rotate || return 1; }
+                     secrets_ensure_portal "$cur_u" "$cur_p" --rotate || return 1
+-                    _maint_apply_rotated_stack 1 1 1 1 && \
++                    if _maint_apply_rotated_stack 1 1 1 1                         && { ! protocols_is_enabled mieru || { mieru_install_and_configure && portal_install_and_configure; }; }; then
+                         log_success "maintenance" "Полная ротация установленных протоколов и токена портала завершена (логин/пароль портала сохранены)."
++                    fi
+                 fi
+                 ui_pause
+                 ;;
+@@ -389,7 +405,7 @@
+                 return 0
+                 ;;
+             *)
+-                log_warning "maintenance" "Введите число от 0 до 7."
++                log_warning "maintenance" "Введите число от 0 до 8."
+                 ;;
+         esac
+     done
+@@ -486,10 +502,11 @@
+         printf '  2. Обновить Xray-core (SHA-256)\n'
+         printf '  3. Обновить TeleMT и tproxy-server\n'
+         printf '  4. Пересобрать Caddy + NaiveProxy (xcaddy + Go)\n'
+-        printf '  5. Обновить ВСЁ последовательно\n'
++        printf '  5. Обновить бинарник Mieru (mita, SHA-256)\n'
++        printf '  6. Обновить ВСЁ последовательно\n'
+         printf '  0. Назад\n'
+         ui_line
+-        printf '%bВыберите пункт [0-5]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите пункт [0-6]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r u_choice || return 0
+ 
+         case "$u_choice" in
+@@ -505,13 +522,21 @@
+                 ;;
+             4) ui_confirm "Пересобрать Caddy + NaiveProxy (занимает 2-4 минуты)?" "N" && _maint_update_caddy; ui_pause ;;
+             5)
++                if ! protocols_is_enabled mieru && [[ ! -x "$OMEGA_MIERU_BIN" ]]; then
++                    log_warning "maintenance" "Mieru не установлен на этом сервере."
++                else
++                    ui_confirm "Обновить бинарник Mieru (mita)?" "Y" && mieru_update_binary
++                fi
++                ui_pause
++                ;;
++            6)
+                 if ui_confirm "Выполнить последовательное обновление всех установленных компонентов?" "N"; then
+-                    _maint_update_geodata && _maint_update_xray && { ! protocols_is_enabled telemt || _maint_update_telemt; } && _maint_update_caddy
++                    _maint_update_geodata                         && _maint_update_xray                         && { ! protocols_is_enabled telemt || _maint_update_telemt; }                         && { ! protocols_is_enabled mieru || mieru_update_binary; }                         && _maint_update_caddy
+                 fi
+                 ui_pause
+                 ;;
+             0) return 0 ;;
+-            *) log_warning "maintenance" "Введите число от 0 до 5." ;;
++            *) log_warning "maintenance" "Введите число от 0 до 6." ;;
+         esac
+     done
+ }
+@@ -623,6 +648,18 @@
+     else
+         printf '  AmneziaWG 3.1:      [отключён]\n'
+     fi
++    if protocols_is_enabled mieru; then
++        local m_tr m_tcp m_udp m_eg
++        m_tr="$(secrets_get '.mieru.transport')"
++        m_tcp="$(secrets_get '.mieru.tcp_port')"
++        m_udp="$(secrets_get '.mieru.udp_port')"
++        m_eg="$(secrets_get '.mieru.egress_mode')"
++        [[ "$m_tcp" == "null" ]] && m_tcp=""
++        [[ "$m_udp" == "null" ]] && m_udp=""
++        printf '  Mieru (%s):         TCP=%s, UDP=%s (egress: %s)\n' "${m_tr:--}" "${m_tcp:-нет}" "${m_udp:-нет}" "${m_eg:-direct}"
++    else
++        printf '  Mieru:              [отключён]\n'
++    fi
+     ui_line
+     if [[ -n "$sub_tok" && "$portal_d" != "-" ]]; then
+         printf '  HAPP JSON URL:      https://%s/sub/happ/%s\n' "$portal_d" "$sub_tok"
+@@ -648,9 +685,10 @@
+         printf '  5. Обновить geo-базы и бинарники (Xray, TeleMT, tproxy, Caddy)\n'
+         printf '  6. Резервные копии (age) и откат конфигурации\n'
+         printf '  7. Сводка доступов, доменов и URL подписок\n'
++        printf '  8. Управление Mieru (установка, служба, обновление, удаление)\n'
+         printf '  0. Вернуться в главное меню\n'
+         ui_line
+-        printf '%bВыберите раздел [0-7]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите раздел [0-8]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r m_choice || return 0
+ 
+         case "$m_choice" in
+@@ -661,8 +699,9 @@
+             5) _maint_update_menu ;;
+             6) _maint_backups_menu ;;
+             7) _maint_show_access_summary; ui_pause ;;
++            8) mieru_menu_run ;;
+             0) return 0 ;;
+-            *) log_warning "maintenance" "Некорректный выбор. Введите число от 0 до 7." ;;
++            *) log_warning "maintenance" "Некорректный выбор. Введите число от 0 до 8." ;;
+         esac
+     done
+ }
+--- a/modules/reinstall.sh
++++ b/modules/reinstall.sh
+@@ -81,6 +81,14 @@
+     else
+         state_update_jq '.proxy.components.telemt = "disabled" | .proxy.components.tproxy_server = "disabled"'
+     fi
++    if protocols_is_enabled mieru; then
++        if ! mieru_install_and_configure; then
++            _reinstall_offer_rollback "$bak_id" "Mieru"
++            return 1
++        fi
++    else
++        state_update_jq '.proxy.components.mieru = "disabled"'
++    fi
+     if ! decoys_install_and_configure "$force_theme"; then
+         _reinstall_offer_rollback "$bak_id" "Единое оформление сайтов (Decoys)"
+         return 1
+@@ -294,9 +302,10 @@
+         printf '  4. TeleMT + tproxy-server (Telegram Web Proxy)\n'
+         printf '  5. Единое оформление сайтов (6 доменов, новая тематика)\n'
+         printf '  6. Портал авторизации и конфигов (omega-portal + Fail2ban)\n'
++        printf '  7. Mieru (TCP/UDP, DIRECT или Xray SOCKS5)\n'
+         printf '  0. Назад\n'
+         ui_line
+-        printf '%bВыберите компонент [0-6]: %b' "$UI_BOLD" "$UI_RESET"
++        printf '%bВыберите компонент [0-7]: %b' "$UI_BOLD" "$UI_RESET"
+         IFS= read -r c_choice || return 0
+ 
+         case "$c_choice" in
+@@ -388,11 +397,19 @@
+                 fi
+                 ui_pause
+                 ;;
++            7)
++                if ! protocols_is_enabled mieru && [[ ! -x "$OMEGA_MIERU_BIN" ]]; then
++                    log_warning "reinstall" "Mieru не установлен на этом сервере. Установить его можно через Пункт 3 -> 8 -> 1."
++                elif ui_confirm "Переустановить Mieru (mita)?" "Y"; then
++                    mieru_reinstall
++                fi
++                ui_pause
++                ;;
+             0)
+                 return 0
+                 ;;
+             *)
+-                log_warning "reinstall" "Введите число от 0 до 6."
++                log_warning "reinstall" "Введите число от 0 до 7."
+                 ;;
+         esac
+     done

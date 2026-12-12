@@ -1,0 +1,462 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,7 +3,7 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="1.0.0-rc3"
++readonly OMEGA_VERSION="1.0.0-rc4"
+ readonly OMEGA_SCHEMA_VERSION=1
+ 
+ readonly OMEGA_ETC_DIR="/etc/omega-proxy"
+@@ -51,6 +51,16 @@
+ readonly OMEGA_MIERU_NFT_FILE="/etc/nftables.d/tables/40-mieru.nft"
+ readonly OMEGA_MIERU_UNIT="/etc/systemd/system/mita.service"
+ readonly OMEGA_MIERU_USER="mita"
++readonly OMEGA_TELEMT_MTPROTO_OPT_DIR="/opt/telemt-mtproto"
++readonly OMEGA_TELEMT_MTPROTO_BIN="/opt/telemt-mtproto/bin/telemt-mtproto"
++readonly OMEGA_TELEMT_MTPROTO_ETC_DIR="/etc/telemt-mtproto"
++readonly OMEGA_TELEMT_MTPROTO_CONF="/etc/telemt-mtproto/config.toml"
++readonly OMEGA_TELEMT_MTPROTO_VAR_DIR="/var/lib/telemt-mtproto"
++readonly OMEGA_TELEMT_MTPROTO_TLSFRONT_DIR="/var/lib/telemt-mtproto/tlsfront"
++readonly OMEGA_TELEMT_MTPROTO_NFT_FILE="/etc/nftables.d/tables/50-telemt-mtproto.nft"
++readonly OMEGA_TELEMT_MTPROTO_UNIT="/etc/systemd/system/telemt-mtproto.service"
++readonly OMEGA_TELEMT_MTPROTO_USER="telemt-mtproto"
++readonly OMEGA_TELEMT_MTPROTO_DEFAULT_PORT="8443"
+ readonly OMEGA_PORTAL_USER="omega-portal"
+ readonly OMEGA_PORTAL_ETC_DIR="/etc/omega-portal"
+ readonly OMEGA_PORTAL_CONF="/etc/omega-portal/portal.json"
+--- a/core/secrets.sh
++++ b/core/secrets.sh
+@@ -334,3 +334,22 @@
+         })
+     ' --arg u "$m_user" --arg p "$m_pass"
+ }
++
++# Гарантирует наличие изолированного 32-hex секрета TeleMT MTProto (при --rotate сохраняет порт)
++# shellcheck disable=SC2120
++secrets_ensure_telemt_mtproto() {
++    local rotate="${1:-}"
++    secrets_init_vault
++    local cur_sec=""
++    cur_sec="$(secrets_get '.telemt_mtproto.secret')"
++    if [[ "$rotate" != "--rotate" && "$cur_sec" =~ ^[0-9a-fA-F]{32}$ ]]; then
++        return 0
++    fi
++    local mt_sec=""
++    mt_sec="$(secrets_gen_hex 16 | tr '[:upper:]' '[:lower:]')"
++    secrets_update_jq '
++        .telemt_mtproto = ((.telemt_mtproto // {}) + {
++            secret: $s
++        })
++    ' --arg s "$mt_sec"
++}
+--- a/core/domains.sh
++++ b/core/domains.sh
+@@ -15,6 +15,7 @@
+ OMEGA_SEL_AWG=1
+ OMEGA_SEL_TELEMT=1
+ OMEGA_SEL_MIERU=0
++OMEGA_SEL_TELEMT_MTPROTO=0
+ 
+ protocols_reset_selection() {
+     OMEGA_SEL_PROTO_SET=0
+@@ -22,6 +23,7 @@
+     OMEGA_SEL_AWG=1
+     OMEGA_SEL_TELEMT=1
+     OMEGA_SEL_MIERU=0
++    OMEGA_SEL_TELEMT_MTPROTO=0
+ }
+ 
+ # Проверка, включён ли протокол (Xray включён всегда; для старых config.json без .protocols — всё включено)
+@@ -54,6 +56,16 @@
+             fi
+             return 1
+             ;;
++        telemt_mtproto)
++            if [[ "${OMEGA_SEL_PROTO_SET:-0}" -eq 1 ]]; then
++                [[ "${OMEGA_SEL_TELEMT_MTPROTO:-0}" -eq 1 ]] && return 0 || return 1
++            fi
++            if [[ -f "$OMEGA_CONFIG_FILE" ]] && jq -e '.protocols != null' "$OMEGA_CONFIG_FILE" >/dev/null 2>&1; then
++                jq -e '.protocols.telemt_mtproto == true' "$OMEGA_CONFIG_FILE" >/dev/null 2>&1
++                return
++            fi
++            return 1
++            ;;
+         *) return 1 ;;
+     esac
+ 
+@@ -68,14 +80,15 @@
+ protocols_select_interactive() {
+     ui_header "Выбор устанавливаемых протоколов"
+     printf '  Обязательный стек (устанавливается всегда): %bCaddy + Xray (VLESS XHTTP + Hysteria 2) + сайты + портал%b\n' "$UI_CYAN" "$UI_RESET"
+-    printf '  Опциональные протоколы: NaiveProxy, AmneziaWG 3.1, TeleMT (Telegram Web Proxy), Mieru (TCP/UDP)\n\n'
++    printf '  Опциональные протоколы: NaiveProxy, AmneziaWG 3.1, TeleMT Web Proxy, Mieru (TCP/UDP), TeleMT MTProto (ee)\n\n'
+ 
+     OMEGA_SEL_NAIVE=1
+     OMEGA_SEL_AWG=1
+     OMEGA_SEL_TELEMT=1
+     OMEGA_SEL_MIERU=1
++    OMEGA_SEL_TELEMT_MTPROTO=1
+ 
+-    if ! ui_confirm "Установить все протоколы (VLESS XHTTP + Hysteria 2, NaiveProxy, AmneziaWG 3.1, TeleMT, Mieru)?" "Y"; then
++    if ! ui_confirm "Установить все протоколы (VLESS XHTTP + Hysteria 2, NaiveProxy, AmneziaWG 3.1, TeleMT Web, Mieru, TeleMT MTProto)?" "Y"; then
+         if ui_confirm "Установить протокол NaiveProxy (HTTP/2 forwardproxy)?" "Y"; then
+             OMEGA_SEL_NAIVE=1
+         else
+@@ -96,6 +109,16 @@
+         else
+             OMEGA_SEL_MIERU=0
+         fi
++        if [[ "$OMEGA_SEL_TELEMT" -eq 1 ]]; then
++            if ui_confirm "Установить отдельный TeleMT MTProto (Fake-TLS ee + Self-SNI-Steal, поддомен не требуется)?" "Y"; then
++                OMEGA_SEL_TELEMT_MTPROTO=1
++            else
++                OMEGA_SEL_TELEMT_MTPROTO=0
++            fi
++        else
++            OMEGA_SEL_TELEMT_MTPROTO=0
++            log_info "domains" "TeleMT MTProto пропущен (для Self-SNI-Steal требуется домен TeleMT Web Proxy)."
++        fi
+     fi
+ 
+     OMEGA_SEL_PROTO_SET=1
+@@ -118,6 +141,9 @@
+     printf '    Mieru (TCP/UDP)                 : %b%s%b\n' \
+         "$( [[ "$OMEGA_SEL_MIERU" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
+         "$( [[ "$OMEGA_SEL_MIERU" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
++    printf '    TeleMT MTProto (Fake-TLS ee)    : %b%s%b\n' \
++        "$( [[ "$OMEGA_SEL_TELEMT_MTPROTO" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
++        "$( [[ "$OMEGA_SEL_TELEMT_MTPROTO" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
+     printf '    Требуется поддоменов            : %b%d%b (+ 1 основной домен = %d доменов)\n' \
+         "$UI_CYAN" "$sub_cnt" "$UI_RESET" "$((sub_cnt + 1))"
+ }
+@@ -125,11 +151,12 @@
+ # Сохранение флагов .protocols в существующий config.json (когда домены переиспользуются)
+ protocols_save_to_config() {
+     [[ -f "$OMEGA_CONFIG_FILE" ]] || return 0
+-    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" now tmp admin_group
++    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" p_mtproto="false" now tmp admin_group
+     protocols_is_enabled naive && p_naive="true"
+     protocols_is_enabled amneziawg && p_awg="true"
+     protocols_is_enabled telemt && p_telemt="true"
+     protocols_is_enabled mieru && p_mieru="true"
++    protocols_is_enabled telemt_mtproto && p_mtproto="true"
+ 
+     admin_group="$(state_get '.init.admin_user' 'root')"
+     now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+@@ -142,8 +169,9 @@
+         --argjson pa "$p_awg" \
+         --argjson pt "$p_telemt" \
+         --argjson pm "$p_mieru" \
++        --argjson pmt "$p_mtproto" \
+         '.updated_at = $now
+-        | .protocols = {xray: true, naive: $pn, amneziawg: $pa, telemt: $pt, mieru: $pm}
++        | .protocols = {xray: true, naive: $pn, amneziawg: $pa, telemt: $pt, mieru: $pm, telemt_mtproto: $pmt}
+         | (if $pn then . else del(.domains.roles.naive) end)
+         | (if $pt then . else del(.domains.roles.telemt) end)' \
+         "$OMEGA_CONFIG_FILE" > "$tmp"
+@@ -282,11 +310,12 @@
+     local portal_d="$6"
+     local mode_label="$7"
+ 
+-    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false"
++    local p_naive="false" p_awg="false" p_telemt="false" p_mieru="false" p_mtproto="false"
+     protocols_is_enabled naive && p_naive="true"
+     protocols_is_enabled amneziawg && p_awg="true"
+     protocols_is_enabled telemt && p_telemt="true"
+     protocols_is_enabled mieru && p_mieru="true"
++    protocols_is_enabled telemt_mtproto && p_mtproto="true"
+ 
+     local admin_group tmp now
+     admin_group="$(state_get '.init.admin_user' 'root')"
+@@ -314,9 +343,10 @@
+             --argjson pa "$p_awg" \
+             --argjson pt "$p_telemt" \
+             --argjson pm "$p_mieru" \
++            --argjson pmt "$p_mtproto" \
+             ".updated_at = \$now
+             | .server_ipv4 = \$ip
+-            | .protocols = {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm}
++            | .protocols = {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm, telemt_mtproto: \$pmt}
+             | .domains = {
+                 base: \$base,
+                 generation_mode: \$mode,
+@@ -337,10 +367,11 @@
+             --argjson pa "$p_awg" \
+             --argjson pt "$p_telemt" \
+             --argjson pm "$p_mieru" \
++            --argjson pmt "$p_mtproto" \
+             "{
+                 updated_at: \$now,
+                 server_ipv4: \$ip,
+-                protocols: {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm},
++                protocols: {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt, mieru: \$pm, telemt_mtproto: \$pmt},
+                 domains: {
+                     base: \$base,
+                     generation_mode: \$mode,
+--- a/core/backup.sh
++++ b/core/backup.sh
+@@ -45,6 +45,9 @@
+         "etc/tproxy-server"
+         "etc/mita"
+         "etc/systemd/system/mita.service"
++        "etc/telemt-mtproto"
++        "etc/systemd/system/telemt-mtproto.service"
++        "var/lib/telemt-mtproto/tlsfront"
+     )
+     local rel
+     for rel in "${candidates[@]}"; do
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -29,6 +29,7 @@
+     "modules/amneziawg.sh" \
+     "modules/telemt.sh" \
+     "modules/mieru.sh" \
++    "modules/telemt_mtproto.sh" \
+     "modules/decoys.sh" \
+     "modules/portal.sh" \
+     "modules/maintenance.sh" \
+@@ -75,6 +76,8 @@
+ source "${OMEGA_ROOT}/modules/telemt.sh"
+ # shellcheck source=modules/mieru.sh
+ source "${OMEGA_ROOT}/modules/mieru.sh"
++# shellcheck source=modules/telemt_mtproto.sh
++source "${OMEGA_ROOT}/modules/telemt_mtproto.sh"
+ # shellcheck source=modules/decoys.sh
+ source "${OMEGA_ROOT}/modules/decoys.sh"
+ # shellcheck source=modules/portal.sh
+@@ -95,6 +98,7 @@
+     fi
+     _caddy_cleanup_build 2>/dev/null || true
+     _telemt_cleanup_build 2>/dev/null || true
++    _telemt_mtproto_cleanup_tmp 2>/dev/null || true
+     _init_cleanup_temp 2>/dev/null || true
+     lock_release 2>/dev/null || true
+     if [[ "$rc" -ne 0 ]]; then
+@@ -161,8 +165,8 @@
+     p_pass="$(secrets_get '.portal.password')"
+ 
+     local happ_sub_url happ_url karing_sub_url karing_url
+-    local vless_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url mieru_uri mieru_tcp_uri mieru_udp_uri
+-    local xhttp_d hy2_d naive_d telemt_d xhttp_fp awg_port mieru_tr mieru_ports mieru_egress
++    local vless_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url mieru_uri mieru_tcp_uri mieru_udp_uri telemt_mtproto_tg_url telemt_mtproto_tme_url
++    local xhttp_d hy2_d naive_d telemt_d xhttp_fp awg_port mieru_tr mieru_ports mieru_egress telemt_mtproto_port telemt_mtproto_sni
+ 
+     if [[ -r "$OMEGA_PORTAL_CONF" ]]; then
+         happ_sub_url="$(jq -r '.clients.happ_sub_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+@@ -185,6 +189,10 @@
+         mieru_tr="$(jq -r '.clients.mieru_transport // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         mieru_ports="$(jq -r '.clients.mieru_ports // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         mieru_egress="$(jq -r '.clients.mieru_egress // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        telemt_mtproto_tg_url="$(jq -r '.clients.telemt_mtproto_tg_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        telemt_mtproto_tme_url="$(jq -r '.clients.telemt_mtproto_tme_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        telemt_mtproto_port="$(jq -r '.clients.telemt_mtproto_port // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        telemt_mtproto_sni="$(jq -r '.clients.telemt_mtproto_sni // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
+         xhttp_fp="$(jq -r '.clients.xhttp_fp // "firefox"' "$OMEGA_PORTAL_CONF" 2>/dev/null || echo "firefox")"
+     fi
+     awg_port="$(secrets_get '.amneziawg.port')"
+@@ -227,6 +235,11 @@
+             printf '    Ссылка mierus://:      %s\n' "$mieru_uri"
+         fi
+     fi
++    if protocols_is_enabled telemt_mtproto && [[ -n "$telemt_mtproto_tg_url" ]]; then
++        printf '  [TeleMT MTProto] (порт: %s/TCP, Fake-TLS ee, SNI: %s):\n' "${telemt_mtproto_port:--}" "${telemt_mtproto_sni:--}"
++        printf '    Telegram URI: %s\n' "$telemt_mtproto_tg_url"
++        printf '    Web ссылка:   %s\n' "${telemt_mtproto_tme_url:--}"
++    fi
+     ui_line
+ 
+     printf '%b4. Ссылки на подписки:%b\n' "$UI_BOLD" "$UI_RESET"
+@@ -243,6 +256,7 @@
+     protocols_is_enabled amneziawg && svcs+=("awg-quick@${OMEGA_AWG_IFACE:-awg0}.service")
+     protocols_is_enabled telemt && svcs+=(telemt.service tproxy-server.service)
+     protocols_is_enabled mieru && svcs+=(mita.service)
++    protocols_is_enabled telemt_mtproto && svcs+=(telemt-mtproto.service)
+     svcs+=(omega-portal.service nftables.service fail2ban.service)
+ 
+     local svc st
+@@ -295,6 +309,7 @@
+                     protocols_is_enabled amneziawg && plan_steps+=("Установка AmneziaWG 3.1 DKMS (MTU 1280, nftables NAT/MSS, kernel watchdog)")
+                     protocols_is_enabled telemt && plan_steps+=("Установка TeleMT (SOCKS5 Xray) + tproxy-server (Telegram Web Proxy)")
+                     protocols_is_enabled mieru && plan_steps+=("Установка Mieru (TCP/UDP, DIRECT или Xray SOCKS5)")
++                    protocols_is_enabled telemt_mtproto && plan_steps+=("Установка TeleMT MTProto (Fake-TLS ee + Self-SNI-Steal)")
+                     plan_steps+=(
+                         "Генерация единого оформления Zensical на активных доменах"
+                         "Развёртывание портала авторизации (Fail2ban) и панели конфигов/подписок"
+@@ -346,6 +361,12 @@
+                             state_update_jq '.proxy.components.mieru = "disabled"'
+                             log_info "main" "Mieru пропущен по выбору пользователя."
+                         fi
++                        if protocols_is_enabled telemt_mtproto; then
++                            telemt_mtproto_install_and_configure
++                        else
++                            state_update_jq '.proxy.components.telemt_mtproto = "disabled"'
++                            log_info "main" "TeleMT MTProto пропущен по выбору пользователя."
++                        fi
+                         decoys_install_and_configure
+                         portal_install_and_configure
+                         state_update_jq '.proxy.installed = true | .proxy.status = "installed"'
+--- a/modules/portal.sh
++++ b/modules/portal.sh
+@@ -399,11 +399,12 @@
+     happ_url = html.escape(c["happ_url"])
+     karing_sub_url = html.escape(c["karing_sub_url"])
+     karing_url = html.escape(c["karing_url"])
+-    en = CFG.get("enabled_protocols") or {"xray": True, "naive": True, "amneziawg": True, "telemt": True, "mieru": False}
++    en = CFG.get("enabled_protocols") or {"xray": True, "naive": True, "amneziawg": True, "telemt": True, "mieru": False, "telemt_mtproto": False}
+     en_naive = bool(en.get("naive", True))
+     en_awg = bool(en.get("amneziawg", True))
+     en_telemt = bool(en.get("telemt", True))
+     en_mieru = bool(en.get("mieru", False))
++    en_mtproto = bool(en.get("telemt_mtproto", False))
+ 
+     vless_uri = html.escape(c["vless_uri"])
+     hy2_uri = html.escape(c["hy2_uri"])
+@@ -422,6 +423,10 @@
+     mieru_tr = html.escape(c.get("mieru_transport", ""))
+     mieru_ports = html.escape(c.get("mieru_ports", ""))
+     mieru_egress = html.escape(c.get("mieru_egress", "direct"))
++    mtproto_tg = html.escape(c.get("telemt_mtproto_tg_url", ""))
++    mtproto_tme = html.escape(c.get("telemt_mtproto_tme_url", ""))
++    mtproto_port = html.escape(str(c.get("telemt_mtproto_port", "")))
++    mtproto_sni = html.escape(c.get("telemt_mtproto_sni", ""))
+ 
+     tab_btn_naive = '      <button type="button" class="tab-btn" data-tab-target="tab-naive">NaiveProxy</button>\n' if en_naive else ""
+     tab_btn_awg = (
+@@ -430,6 +435,33 @@
+     ) if en_awg else ""
+     tab_btn_telemt = '      <button type="button" class="tab-btn" data-tab-target="tab-telemt">TeleMT Web</button>\n' if en_telemt else ""
+     tab_btn_mieru = '      <button type="button" class="tab-btn" data-tab-target="tab-mieru">Mieru</button>\n' if en_mieru else ""
++    tab_btn_mtproto = '      <button type="button" class="tab-btn" data-tab-target="tab-telemt-mtproto">TeleMT MTProto</button>\n' if en_mtproto else ""
++
++    sec_mtproto = f"""
++    <section class="card tab-panel" id="tab-telemt-mtproto">
++      <h2>TeleMT MTProto Proxy (Fake-TLS ee + Self-SNI-Steal)</h2>
++      <p class="subtitle">Standalone MTProto proxy isolated from TeleMT Web Proxy. Reuses the TeleMT Web domain via local Self-SNI-Steal.</p>
++      <div class="sub-card">
++        <strong>Telegram App Deep Link (<code>tg://proxy</code>)</strong>
++        <div class="code-box" id="code-mtproto-tg">{mtproto_tg}</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-mtproto-tg">Copy tg:// Link</button>
++          <a class="btn btn-secondary btn-sm" href="{mtproto_tg}">Open in Telegram</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/telemt-mtproto" data-qr-title="TeleMT MTProto Proxy">QR</button>
++        </div>
++      </div>
++      <div class="sub-card" style="margin-bottom:0;">
++        <strong>Web Link (<code>https://t.me/proxy</code>)</strong>
++        <div class="code-box" id="code-mtproto-tme">{mtproto_tme}</div>
++        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-mtproto-tme">Copy t.me Link</button>
++      </div>
++      <table class="kv-table">
++        <tr><th>Port</th><td>{mtproto_port}/TCP</td></tr>
++        <tr><th>Self-SNI-Steal Domain</th><td>{mtproto_sni}</td></tr>
++        <tr><th>Mode</th><td>Fake-TLS (<code>ee</code>), <code>client_mss=tspu/1400</code></td></tr>
++      </table>
++    </section>
++""" if en_mtproto else ""
+ 
+     sec_naive = f"""
+     <section class="card tab-panel" id="tab-naive">
+@@ -621,7 +653,7 @@
+       <button type="button" class="tab-btn active" data-tab-target="tab-subs">Subscriptions (HAPP / Karing)</button>
+       <button type="button" class="tab-btn" data-tab-target="tab-vless">VLESS XHTTP</button>
+       <button type="button" class="tab-btn" data-tab-target="tab-hy2">Hysteria 2</button>
+-{tab_btn_naive}{tab_btn_awg}{tab_btn_telemt}{tab_btn_mieru}    </div>
++{tab_btn_naive}{tab_btn_awg}{tab_btn_telemt}{tab_btn_mtproto}{tab_btn_mieru}    </div>
+ 
+     <section class="card tab-panel active" id="tab-subs">
+       <h2>Client Subscriptions &amp; Routing</h2>
+@@ -684,7 +716,7 @@
+         <tr><th>Obfuscation</th><td>Salamander + BBR congestion control</td></tr>
+       </table>
+     </section>
+-{sec_naive}{sec_awg}{sec_telemt}{sec_mieru}  </main>
++{sec_naive}{sec_awg}{sec_telemt}{sec_mtproto}{sec_mieru}  </main>
+ 
+   <div class="modal-backdrop" id="qrModal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+     <div class="modal-box">
+@@ -1001,11 +1033,13 @@
+     en_awg = bool(ocfg["protocols"].get("amneziawg", False))
+     en_telemt = bool(ocfg["protocols"].get("telemt", False))
+     en_mieru = bool(ocfg["protocols"].get("mieru", False))
++    en_mtproto = bool(ocfg["protocols"].get("telemt_mtproto", False))
+ else:
+     en_naive = True
+     en_awg = True
+     en_telemt = True
+     en_mieru = False
++    en_mtproto = False
+ 
+ domains = ocfg["domains"]
+ roles = domains["roles"]
+@@ -1060,6 +1094,7 @@
+ 
+ awg_sec = sec.get("amneziawg") or {}
+ telemt_sec = sec.get("telemt") or {}
++mtproto_sec = sec.get("telemt_mtproto") or {}
+ mieru_sec = sec.get("mieru") or {}
+ portal_sec = sec.get("portal") or {}
+ 
+@@ -1078,6 +1113,12 @@
+     required_items.append(("amneziawg.port", awg_sec.get("port")))
+ if en_telemt:
+     required_items.extend([("telemt.domain", telemt_d), ("telemt.secret", telemt_sec.get("secret"))])
++if en_mtproto:
++    required_items.extend([
++        ("telemt_mtproto.sni_domain", roles.get("telemt", "")),
++        ("telemt_mtproto.secret", mtproto_sec.get("secret")),
++        ("telemt_mtproto.port", mtproto_sec.get("port")),
++    ])
+ if en_mieru:
+     required_items.extend([
+         ("mieru.user", mieru_sec.get("user")),
+@@ -1529,6 +1570,20 @@
+     telemt_tg_url = ""
+     telemt_tme_url = ""
+ 
++# 6.1. TeleMT Standalone MTProto Proxy (Fake-TLS ee + Self-SNI-Steal)
++if en_mtproto:
++    mt_sni = roles.get("telemt", "")
++    mt_sec_hex = str(mtproto_sec.get("secret") or "").lower()
++    mt_port = str(int(mtproto_sec.get("port")))
++    mt_ee_secret = f"ee{mt_sec_hex}{mt_sni.encode('ascii').hex()}"
++    mtproto_tg_url = f"tg://proxy?server={pub_ip}&port={mt_port}&secret={mt_ee_secret}"
++    mtproto_tme_url = f"https://t.me/proxy?server={pub_ip}&port={mt_port}&secret={mt_ee_secret}"
++else:
++    mt_sni = ""
++    mt_port = ""
++    mtproto_tg_url = ""
++    mtproto_tme_url = ""
++
+ # 7. scrypt-хеш пароля (открытый пароль в portal.json не хранится)
+ salt = os.urandom(16)
+ phash = hashlib.scrypt(
+@@ -1550,6 +1605,8 @@
+     qr_targets["naive"] = naive_uri
+ if en_telemt and telemt_tg_url:
+     qr_targets["telemt"] = telemt_tg_url
++if en_mtproto and mtproto_tg_url:
++    qr_targets["telemt-mtproto"] = mtproto_tg_url
+ if en_mieru and mieru_uri:
+     qr_targets["mieru"] = mieru_uri
+ if en_mieru and mieru_tcp_uri:
+@@ -1564,6 +1621,7 @@
+         "amneziawg": en_awg,
+         "telemt": en_telemt,
+         "mieru": en_mieru,
++        "telemt_mtproto": en_mtproto,
+     },
+     "domains": {"base": base_d, "portal": portal_d},
+     "auth": {
+@@ -1597,6 +1655,10 @@
+         "telemt_tme_url": telemt_tme_url,
+         "telemt_server_path": t_srv_path,
+         "telemt_encoded_secret": t_enc_secret,
++        "telemt_mtproto_tg_url": mtproto_tg_url,
++        "telemt_mtproto_tme_url": mtproto_tme_url,
++        "telemt_mtproto_port": mt_port,
++        "telemt_mtproto_sni": mt_sni,
+         "mieru_uri": mieru_uri,
+         "mieru_tcp_uri": mieru_tcp_uri,
+         "mieru_udp_uri": mieru_udp_uri,

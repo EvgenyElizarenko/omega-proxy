@@ -1,0 +1,30 @@
+--- a/modules/amneziawg.sh
++++ b/modules/amneziawg.sh
+@@ -96,21 +96,17 @@
+     log_info "amneziawg" "Обновление индексов APT и установка linux-headers-$(uname -r) + DKMS..."
+-    DEBIAN_FRONTEND=noninteractive apt-get update -qq
++    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true update -qq
+ 
+     local krel hdr_pkg
+     krel="$(uname -r)"
+     hdr_pkg="linux-headers-${krel}"
+ 
+-    if ! DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends \
+-        "$hdr_pkg" dkms build-essential bc dpkg-dev resolvconf >/dev/null 2>&1; then
+-        # resolvconf может отсутствовать/конфликтовать со systemd-resolved — повторяем без него
+-        if ! DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends \
+-            "$hdr_pkg" dkms build-essential bc dpkg-dev; then
+-            log_error "amneziawg" "Не удалось установить заголовки ядра (${hdr_pkg}) и пакеты сборки DKMS."
+-            return 1
+-        fi
++    if ! DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true -y install --no-install-recommends \
++        "$hdr_pkg" dkms build-essential bc dpkg-dev; then
++        log_error "amneziawg" "Не удалось установить заголовки ядра (${hdr_pkg}) и пакеты сборки DKMS."
++        return 1
+     fi
+ 
+     log_info "amneziawg" "Установка amneziawg-dkms и amneziawg-tools (сборка модуля ядра займёт 1–2 минуты)..."
+-    if ! DEBIAN_FRONTEND=noninteractive apt-get -y install amneziawg-dkms amneziawg-tools; then
++    if ! DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true -y install --no-install-recommends amneziawg-dkms amneziawg-tools; then
+         log_error "amneziawg" "Сбой установки или сборки amneziawg-dkms! Проверьте /var/lib/dkms/amneziawg/*/build/make.log."
+         return 1

@@ -1,0 +1,213 @@
+--- a/modules/portal.sh
++++ b/modules/portal.sh
+@@ -423,6 +423,210 @@
+     tab_btn_telemt = '      <button type="button" class="tab-btn" data-tab-target="tab-telemt">TeleMT Web</button>\n' if en_telemt else ""
+ 
+     sec_naive = f"""
++    <section class="card tab-panel" id="tab-naive">
++      <h2>NaiveProxy (HTTP/2 ForwardProxy)</h2>
++      <div class="code-box" id="code-naive">{naive_uri}</div>
++      <div class="actions-row">
++        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-naive">Copy URI</button>
++        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/naive" data-qr-title="NaiveProxy">QR</button>
++      </div>
++      <strong>Desktop Client config.json</strong>
++      <div class="code-box" id="code-naive-json">{naive_json}</div>
++      <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-naive-json">Copy JSON</button>
++    </section>
++""" if en_naive else ""
++
++    sec_awg = f"""
++    <section class="card tab-panel" id="tab-awg">
++      <h2>AmneziaWG 3.1 (MTU 1280 + HeaderProtection)</h2>
++      <div class="sub-card">
++        <strong>AmneziaVPN Key (Base64 <code>vpn://</code>)</strong>
++        <p class="subtitle" style="margin:6px 0 10px;">Paste directly into AmneziaVPN (&ldquo;I have the data to connect&rdquo; &rarr; Key). Uses compatible <code>I1 = &lt;b 0xc700000001&gt;&lt;r 32&gt;</code> without <code>&lt;c&gt;</code>/<code>&lt;t&gt;</code> tags.</p>
++        <div class="code-box" id="code-awg-vpn">{awg_vpn_uri}</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-awg-vpn">Copy vpn:// Key</button>
++          <a class="btn btn-secondary btn-sm" href="https://amnezia.org/downloads" target="_blank" rel="noopener noreferrer">Download AmneziaVPN</a>
++        </div>
++      </div>
++
++      <div class="sub-card" style="margin-bottom:0;">
++        <strong>Raw Configuration File (<code>.conf</code>)</strong>
++        <div class="actions-row" style="margin-top:10px;">
++          <a class="btn btn-primary btn-sm" href="/download/amneziawg.conf">Download .conf File</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-awg">Copy .conf</button>
++        </div>
++        <div class="code-box" id="code-awg" style="margin-bottom:0;">{awg_conf}</div>
++      </div>
++    </section>
++
++    <section class="card tab-panel" id="tab-awg-routing">
++      <h2>AmneziaVPN Split Tunneling (Routing Rules)</h2>
++      <div class="alert-info">
++        Импорт в <strong>AmneziaVPN &rarr; Настройки &rarr; Раздельное туннелирование &rarr; Сайты</strong>: выберите режим <strong>&laquo;Адреса из списка не должны открываться через VPN&raquo;</strong>, нажмите <strong>&vellip; &rarr; Заменить список сайтов</strong> и загрузите скачанный файл.
++      </div>
++
++      <div class="sub-card">
++        <strong>1. amnezia.json</strong>
++        <p class="subtitle" style="margin:6px 0 4px;">2000+ доменов российских сервисов + локальные зоны (localhost, lan, home.arpa)</p>
++        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Точечный обход: только известные RU-сервисы идут мимо VPN.</p>
++        <div class="code-box" id="code-amz-domains">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia.json</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia.json" target="_blank" rel="noopener noreferrer">Download amnezia.json</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-domains">Copy Link</button>
++        </div>
++      </div>
++
++      <div class="sub-card">
++        <strong>2. amnezia-ip-lite.json</strong>
++        <p class="subtitle" style="margin:6px 0 4px;">~650 IPv4-подсетей &mdash; только сети, где реально живут сервисы из наших категорий</p>
++        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Android и iOS. Компактный и точный: работает там, где полный IP-список не поднимается.</p>
++        <div class="code-box" id="code-amz-ip-lite">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip-lite.json</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip-lite.json" target="_blank" rel="noopener noreferrer">Download amnezia-ip-lite.json</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-ip-lite">Copy Link</button>
++        </div>
++      </div>
++
++      <div class="sub-card" style="margin-bottom:0;">
++        <strong>3. amnezia-ip.json</strong>
++        <p class="subtitle" style="margin:6px 0 4px;">12 800+ IPv4-подсетей (CIDR) &mdash; весь российский сегмент интернета</p>
++        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Десктоп, максимальное покрытие: любой RU-адрес идёт напрямую.</p>
++        <div class="code-box" id="code-amz-ip">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip.json</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip.json" target="_blank" rel="noopener noreferrer">Download amnezia-ip.json</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-ip">Copy Link</button>
++        </div>
++      </div>
++    </section>
++""" if en_awg else ""
++
++    sec_telemt = f"""
++    <section class="card tab-panel" id="tab-telemt">
++      <h2>TeleMT Telegram WEB Proxy</h2>
++      <div class="sub-card">
++        <strong>Telegram Deep Link (tg://webproxy)</strong>
++        <div class="code-box" id="code-tg">{telemt_tg}</div>
++        <div class="actions-row" style="margin-bottom:0;">
++          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-tg">Copy tg:// Link</button>
++          <a class="btn btn-secondary btn-sm" href="{telemt_tg}">Open in Telegram</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/telemt" data-qr-title="Telegram WEB Proxy">QR</button>
++        </div>
++      </div>
++      <div class="sub-card" style="margin-bottom:0;">
++        <strong>Web Link (https://t.me/webproxy)</strong>
++        <div class="code-box" id="code-tme">{telemt_tme}</div>
++        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-tme">Copy t.me Link</button>
++      </div>
++      <table class="kv-table">
++        <tr><th>Server / Path</th><td>{telemt_srv_path}</td></tr>
++        <tr><th>Encoded Secret</th><td>{telemt_enc_sec}</td></tr>
++      </table>
++    </section>
++""" if en_telemt else ""
++
++    page = f"""<!DOCTYPE html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <title>Workspace Configurations — {brand}</title>
++  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
++  <link rel="stylesheet" href="/style.css">
++  <script src="/theme.js"></script>
++</head>
++<body>
++  <header class="topbar">
++    <div class="topbar-inner">
++      <div class="topbar-left">
++        <a class="brand" href="/"><img src="/favicon.svg" alt=""><span>{brand}</span></a>
++        <nav class="nav-tabs">
++          <a class="nav-tab active" href="/">Configurations</a>
++          <a class="nav-tab" href="/policy.html">Terms of Use</a>
++        </nav>
++      </div>
++      <div class="topbar-right">
++        <button type="button" class="icon-btn" id="themeToggleBtn">Light</button>
++        <form method="post" action="/auth/logout" style="margin:0;">
++          <button type="submit" class="icon-btn">Sign Out</button>
++        </form>
++      </div>
++    </div>
++  </header>
++  <main>
++    <div class="dash-header">
++      <div>
++        <span class="pill"><span class="pill-dot"></span>{html.escape(PORTAL_DOMAIN)}</span>
++        <h1>Client Configurations &amp; Subscriptions</h1>
++      </div>
++    </div>
++
++    <div class="tabs-bar" role="tablist">
++      <button type="button" class="tab-btn active" data-tab-target="tab-subs">Subscriptions (HAPP / Karing)</button>
++      <button type="button" class="tab-btn" data-tab-target="tab-vless">VLESS XHTTP</button>
++      <button type="button" class="tab-btn" data-tab-target="tab-hy2">Hysteria 2</button>
++{tab_btn_naive}{tab_btn_awg}{tab_btn_telemt}    </div>
++
++    <section class="card tab-panel active" id="tab-subs">
++      <h2>Client Subscriptions &amp; Routing</h2>
++      <p class="subtitle">HAPP subscription is delivered in full Xray JSON format with built-in routing (RU &amp; LAN direct, torrents &amp; ads blocked, global traffic proxied; XHTTP <code>mode: stream-up</code>, <code>fingerprint: {xhttp_fp}</code>).</p>
++
++      <div class="sub-card">
++        <strong>HAPP Deep Link (JSON Subscription + Routing)</strong>
++        <div class="code-box" id="code-happ">{happ_url}</div>
++        <div class="actions-row">
++          <a class="btn btn-primary btn-sm" href="{happ_url}">Import in HAPP</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-happ">Copy HAPP Link</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-happ-json-url">Copy JSON URL</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/happ" data-qr-title="HAPP Subscription (JSON + Routing)">QR</button>
++          <a class="btn btn-secondary btn-sm" href="https://www.happ.su/main" target="_blank" rel="noopener noreferrer">Download App</a>
++        </div>
++        <div class="subtitle" style="margin:6px 0 4px;font-size:0.82rem;">Direct JSON Subscription URL:</div>
++        <div class="code-box" id="code-happ-json-url" style="margin-bottom:0;">{happ_sub_url}</div>
++      </div>
++
++      <div class="sub-card" style="margin-bottom:0;">
++        <strong>Karing Deep Link</strong>
++        <div class="code-box" id="code-karing">{karing_url}</div>
++        <div class="actions-row">
++          <a class="btn btn-primary btn-sm" href="{karing_url}">Import in Karing</a>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-karing">Copy Karing Link</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-karing-url">Copy Sub URL</button>
++          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/karing" data-qr-title="Karing Subscription">QR</button>
++          <a class="btn btn-secondary btn-sm" href="https://karing.app/download" target="_blank" rel="noopener noreferrer">Download App</a>
++        </div>
++        <div class="subtitle" style="margin:6px 0 4px;font-size:0.82rem;">Direct Base64 Subscription URL:</div>
++        <div class="code-box" id="code-karing-url" style="margin-bottom:0;">{karing_sub_url}</div>
++      </div>
++    </section>
++
++    <section class="card tab-panel" id="tab-vless">
++      <h2>VLESS XHTTP + ML-KEM Encryption</h2>
++      <div class="code-box" id="code-vless">{vless_uri}</div>
++      <div class="actions-row">
++        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-vless">Copy URI</button>
++        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/vless" data-qr-title="VLESS XHTTP (stream-up)">QR</button>
++      </div>
++      <table class="kv-table">
++        <tr><th>Host / SNI</th><td>{html.escape(c["xhttp_domain"])}</td></tr>
++        <tr><th>Port</th><td>443 / TCP (HTTP/2 Caddy UDS)</td></tr>
++        <tr><th>Mode / FP</th><td>mode=stream-up &middot; fp={xhttp_fp}</td></tr>
++        <tr><th>Transport</th><td>XHTTP + VLESS Encryption (mlkem768x25519plus)</td></tr>
++      </table>
++    </section>
++
++    <section class="card tab-panel" id="tab-hy2">
++      <h2>Hysteria 2 + Salamander Obfuscation</h2>
++      <div class="code-box" id="code-hy2">{hy2_uri}</div>
++      <div class="actions-row">
++        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-hy2">Copy URI</button>
++        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/hy2" data-qr-title="Hysteria 2 + Salamander">QR</button>
++      </div>
++      <table class="kv-table">
++        <tr><th>Host / SNI</th><td>{html.escape(c["hy2_domain"])}</td></tr>
++        <tr><th>Port</th><td>443 / UDP</td></tr>
++        <tr><th>Obfuscation</th><td>Salamander + BBR congestion control</td></tr>
++      </table>
++    </section>
+ {sec_naive}{sec_awg}{sec_telemt}  </main>
+ 
+   <div class="modal-backdrop" id="qrModal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">

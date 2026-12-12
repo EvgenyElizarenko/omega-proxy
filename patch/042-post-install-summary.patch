@@ -1,0 +1,106 @@
+--- a/omega-proxy.sh
++++ b/omega-src/omega-proxy.sh
+@@ -150,6 +150,95 @@
+     ui_line
+ }
+ 
++_omega_print_install_summary() {
++    local base_d portal_d p_user p_pass
++    base_d="$(jq -r '.domains.base // "-"' "$OMEGA_CONFIG_FILE" 2>/dev/null || echo "-")"
++    portal_d="$(jq -r '.domains.roles.portal // "-"' "$OMEGA_CONFIG_FILE" 2>/dev/null || echo "-")"
++    p_user="$(secrets_get '.portal.user')"
++    p_pass="$(secrets_get '.portal.password')"
++
++    local happ_sub_url happ_url karing_sub_url karing_url
++    local vless_uri hy2_uri naive_uri awg_vpn_uri telemt_tg_url telemt_tme_url
++    local xhttp_d hy2_d naive_d telemt_d xhttp_fp awg_port
++
++    if [[ -r "$OMEGA_PORTAL_CONF" ]]; then
++        happ_sub_url="$(jq -r '.clients.happ_sub_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        happ_url="$(jq -r '.clients.happ_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        karing_sub_url="$(jq -r '.clients.karing_sub_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        karing_url="$(jq -r '.clients.karing_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        vless_uri="$(jq -r '.clients.vless_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        hy2_uri="$(jq -r '.clients.hy2_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        naive_uri="$(jq -r '.clients.naive_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        awg_vpn_uri="$(jq -r '.clients.awg_vpn_uri // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        telemt_tg_url="$(jq -r '.clients.telemt_tg_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        telemt_tme_url="$(jq -r '.clients.telemt_tme_url // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        xhttp_d="$(jq -r '.clients.xhttp_domain // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        hy2_d="$(jq -r '.clients.hy2_domain // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        naive_d="$(jq -r '.clients.naive_domain // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        telemt_d="$(jq -r '.clients.telemt_domain // empty' "$OMEGA_PORTAL_CONF" 2>/dev/null || true)"
++        xhttp_fp="$(jq -r '.clients.xhttp_fp // "firefox"' "$OMEGA_PORTAL_CONF" 2>/dev/null || echo "firefox")"
++    fi
++    awg_port="$(secrets_get '.amneziawg.port')"
++
++    ui_header "${OMEGA_APP_NAME} v${OMEGA_VERSION} — Итоговая сводка установки"
++    printf '  %bСохраните эти данные сейчас (пароль и ключи не записываются в журнал установки).%b\n' "$UI_YELLOW" "$UI_RESET"
++    ui_line
++
++    printf '%b1. Портал авторизации и панель конфигураций:%b\n' "$UI_BOLD" "$UI_RESET"
++    printf '  Портал авторизации (вход): %bhttps://%s/%b\n' "$UI_CYAN" "$base_d" "$UI_RESET"
++    printf '  Панель конфигураций:       %bhttps://%s/%b\n' "$UI_CYAN" "$portal_d" "$UI_RESET"
++    ui_line
++
++    printf '%b2. Учётные данные для входа:%b\n' "$UI_BOLD" "$UI_RESET"
++    printf '  Логин:  %b%s%b\n' "$UI_GREEN" "${p_user:--}" "$UI_RESET"
++    printf '  Пароль: %b%s%b\n' "$UI_GREEN" "${p_pass:--}" "$UI_RESET"
++    ui_line
++
++    printf '%b3. Ссылки на конфигурации протоколов:%b\n' "$UI_BOLD" "$UI_RESET"
++    printf '  [VLESS XHTTP] (%s, mode=stream-up, fp=%s):\n    %s\n' "${xhttp_d:--}" "${xhttp_fp:-firefox}" "${vless_uri:--}"
++    printf '  [Hysteria 2]  (%s, 443/UDP, Salamander):\n    %s\n' "${hy2_d:--}" "${hy2_uri:--}"
++    if protocols_is_enabled naive && [[ -n "$naive_uri" ]]; then
++        printf '  [NaiveProxy]  (%s, 443/TCP):\n    %s\n' "${naive_d:--}" "$naive_uri"
++    fi
++    if protocols_is_enabled amneziawg && [[ -n "$awg_vpn_uri" ]]; then
++        printf '  [AmneziaWG 3.1] (порт %s/UDP, MTU 1280):\n' "${awg_port:--}"
++        printf '    Ключ vpn://:  %s\n' "$awg_vpn_uri"
++        printf '    Файл .conf:   https://%s/download/amneziawg.conf (после входа в портал)\n' "$portal_d"
++    fi
++    if protocols_is_enabled telemt && [[ -n "$telemt_tg_url" ]]; then
++        printf '  [TeleMT Web Proxy] (%s):\n' "${telemt_d:--}"
++        printf '    Telegram URI: %s\n' "$telemt_tg_url"
++        printf '    Web ссылка:   %s\n' "${telemt_tme_url:--}"
++    fi
++    ui_line
++
++    printf '%b4. Ссылки на подписки:%b\n' "$UI_BOLD" "$UI_RESET"
++    printf '  [HAPP JSON + маршрутизация]\n'
++    printf '    URL подписки: %s\n' "${happ_sub_url:--}"
++    printf '    Deep Link:    %s\n' "${happ_url:--}"
++    printf '  [Karing Base64]\n'
++    printf '    URL подписки: %s\n' "${karing_sub_url:--}"
++    printf '    Deep Link:    %s\n' "${karing_url:--}"
++    ui_line
++
++    printf '%b5. Текущий статус работы сервисов:%b\n' "$UI_BOLD" "$UI_RESET"
++    local svcs=(caddy.service xray.service)
++    protocols_is_enabled amneziawg && svcs+=("awg-quick@${OMEGA_AWG_IFACE:-awg0}.service")
++    protocols_is_enabled telemt && svcs+=(telemt.service tproxy-server.service)
++    svcs+=(omega-portal.service nftables.service fail2ban.service)
++
++    local svc st
++    for svc in "${svcs[@]}"; do
++        st="$(systemctl is-active "$svc" 2>/dev/null || echo "inactive")"
++        if [[ "$st" == "active" ]]; then
++            printf '  %b[ACTIVE]%b   %s\n' "$UI_GREEN" "$UI_RESET" "$svc"
++        else
++            printf '  %b[%-8s]%b %s\n' "$UI_RED" "${st^^}" "$UI_RESET" "$svc"
++        fi
++    done
++    ui_line
++}
++
+ main_loop() {
+     local choice init_status proxy_installed
+ 
+@@ -236,6 +325,7 @@
+                         portal_install_and_configure
+                         state_update_jq '.proxy.installed = true | .proxy.status = "installed"'
+                         log_success "main" "Установка выбранных компонентов ${OMEGA_APP_NAME} успешно завершена."
++                        _omega_print_install_summary
+                     fi
+                     protocols_reset_selection
+                 fi

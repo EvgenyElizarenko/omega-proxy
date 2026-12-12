@@ -1,0 +1,65 @@
+--- a/core/backup.sh
++++ b/core/backup.sh
+@@ -74,7 +74,9 @@
+     rand_hex="$(secrets_gen_hex 2)"
+     backup_id="${ts}_${op_type}_${rand_hex}"
+ 
+-    stage_dir="$(mktemp -d "${OMEGA_RUN_DIR}/bak.${backup_id}.XXXXXX")"
++    mkdir -p "$OMEGA_RUN_DIR" && chmod 0750 "$OMEGA_RUN_DIR"
++    stage_dir="$(mktemp -d "${OMEGA_RUN_DIR}/bak.${backup_id}.XXXXXX")" || return 1
++    [[ -n "$stage_dir" && -d "$stage_dir" ]] || { log_error "backup" "Не удалось создать временный каталог бэкапа."; return 1; }
+     chmod 0700 "$stage_dir"
+     dest_dir="${OMEGA_BACKUP_DIR}/${backup_id}"
+     archive_file="${stage_dir}/backup.tar.gz.age"
+--- a/core/transaction.sh
++++ b/core/transaction.sh
+@@ -18,7 +18,9 @@
+ 
+     TX_OP="$op_name"
+     TX_SERVICES=("$@")
+-    TX_STAGE_DIR="$(mktemp -d "${OMEGA_RUN_DIR}/stage.${op_name}.XXXXXX")"
++    mkdir -p "$OMEGA_RUN_DIR" && chmod 0750 "$OMEGA_RUN_DIR"
++    TX_STAGE_DIR="$(mktemp -d "${OMEGA_RUN_DIR}/stage.${op_name}.XXXXXX")" || return 1
++    [[ -n "$TX_STAGE_DIR" && -d "$TX_STAGE_DIR" ]] || { log_error "tx" "Не удалось создать staging-каталог транзакции."; return 1; }
+     chmod 0700 "$TX_STAGE_DIR"
+     TX_BACKUP_ID=""
+ 
+@@ -68,6 +70,7 @@
+         if ! backup_restore "$bak"; then
+             rb_status="ОШИБКА ВОССТАНОВЛЕНИЯ из снимка ${bak}"
+         else
++            systemctl daemon-reload 2>/dev/null || true
+             local svc
+             for svc in "${svcs[@]}"; do
+                 if systemctl list-unit-files "${svc}.service" >/dev/null 2>&1; then
+--- a/modules/mieru.sh
++++ b/modules/mieru.sh
+@@ -615,6 +615,10 @@
+     tx_begin "install-mieru" "mita" || return 1
+     local st_dir st_json
+     st_dir="$(tx_stage_dir)"
++    if [[ -z "$st_dir" || ! -d "$st_dir" ]]; then
++        _mieru_rollback_install "Отсутствует staging-каталог транзакции" "$had_unit" "$had_nft" "$had_pb"
++        return 1
++    fi
+     st_json="${st_dir}/server.conf.json"
+ 
+     if ! _mieru_render_server_json "$st_json"; then
+@@ -752,7 +756,7 @@
+     fi
+ 
+     local bak_id bin_bak
+-    bak_id="$(backup_create "pre-update-mieru")" || return 1
++    backup_create "pre-update-mieru" bak_id || return 1
+     bin_bak="$(mktemp /tmp/mita-bin-bak.XXXXXX)"
+     cp -a "$OMEGA_MIERU_BIN" "$bin_bak"
+ 
+@@ -778,7 +782,7 @@
+ # Переустановка Mieru (с опциональным сбросом портов/пароля/egress)
+ mieru_reinstall() {
+     local bak_id
+-    bak_id="$(backup_create "pre-reinstall-mieru")" || return 1
++    backup_create "pre-reinstall-mieru" bak_id || return 1
+ 
+     if ui_confirm "Сбросить текущие порты, пароль и политику egress Mieru (выбрать заново)?" "N"; then
+         secrets_update_jq 'del(.mieru)'

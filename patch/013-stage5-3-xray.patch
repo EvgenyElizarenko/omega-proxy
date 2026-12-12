@@ -1,0 +1,134 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,5 +3,5 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="0.5.2-stage5.2"
++readonly OMEGA_VERSION="0.5.3-stage5.3"
+ readonly OMEGA_SCHEMA_VERSION=1
+@@ -19,3 +19,9 @@
+ readonly OMEGA_CADDY_CERT_DIR="/etc/caddy/certs"
+ readonly OMEGA_XRAY_CERT_DIR="/var/lib/xray/cert"
++readonly OMEGA_XRAY_BIN="/usr/local/bin/xray"
++readonly OMEGA_XRAY_ETC_DIR="/etc/xray"
++readonly OMEGA_XRAY_CONF_FILE="/etc/xray/config.json"
++readonly OMEGA_XRAY_ASSET_DIR="/usr/local/share/xray"
++readonly OMEGA_XRAY_SOCK="/run/xray/xhttp.sock"
++readonly OMEGA_XRAY_GEO_UPDATER="/usr/local/libexec/omega-xray-geodata-update.sh"
+ readonly OMEGA_CADDY_BIN="/usr/local/bin/caddy"
+--- a/core/secrets.sh
++++ b/core/secrets.sh
+@@ -114,4 +114,77 @@
+     local x_path
+     x_path="$(secrets_gen_alnum 25)"
+     secrets_update_jq '.xhttp = ((.xhttp // {}) + {path: $p})' --arg p "$x_path"
+ }
++
++# Гарантирует наличие UUID и постквантовой пары VLESS Encryption (vlessenc) для XHTTP
++# shellcheck disable=SC2120
++secrets_ensure_xray_xhttp() {
++    local xray_bin="${1:-$OMEGA_XRAY_BIN}"
++    local rotate="${2:-}"
++    secrets_init_vault
++    if [[ "$rotate" != "--rotate" \
++        && -n "$(secrets_get '.xhttp.uuid')" \
++        && -n "$(secrets_get '.xhttp.path')" \
++        && -n "$(secrets_get '.xhttp.decryption')" \
++        && -n "$(secrets_get '.xhttp.encryption')" \
++        && -n "$(secrets_get '.xhttp.config_name')" ]]; then
++        return 0
++    fi
++
++    secrets_ensure_xhttp_path "$rotate"
++
++    local uuid x_name raw_enc pq_block dec_val enc_val
++    uuid="$("$xray_bin" uuid)"
++    x_name="$(secrets_gen_alnum 25)"
++    raw_enc="$("$xray_bin" vlessenc)"
++
++    # Извлекаем постквантовую пару ML-KEM-768 + X25519 (приоритетно секция Post-Quantum)
++    pq_block="$(awk '/Post-Quantum|ML-KEM-768/{flag=1} flag{print}' <<< "$raw_enc")"
++    [[ -z "$pq_block" ]] && pq_block="$raw_enc"
++
++    dec_val="$(sed -nE 's/.*"decryption"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' <<< "$pq_block" | tail -n1)"
++    enc_val="$(sed -nE 's/.*"encryption"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' <<< "$pq_block" | tail -n1)"
++
++    if [[ -z "$uuid" || -z "$dec_val" || -z "$enc_val" ]]; then
++        log_error "secrets" "Не удалось сгенерировать UUID или постквантовые ключи vlessenc через ${xray_bin}."
++        return 1
++    fi
++
++    secrets_update_jq '.xhttp = ((.xhttp // {}) + {uuid: $u, decryption: $d, encryption: $e, config_name: $n})' \
++        --arg u "$uuid" --arg d "$dec_val" --arg e "$enc_val" --arg n "$x_name"
++}
++
++# Гарантирует наличие секретов Hysteria 2 (auth + salamander password)
++# shellcheck disable=SC2120
++secrets_ensure_hysteria() {
++    local rotate="${1:-}"
++    secrets_init_vault
++    if [[ "$rotate" != "--rotate" \
++        && -n "$(secrets_get '.hysteria.auth')" \
++        && -n "$(secrets_get '.hysteria.salamander')" \
++        && -n "$(secrets_get '.hysteria.config_name')" ]]; then
++        return 0
++    fi
++    local hy_auth hy_obfs hy_name
++    hy_auth="$(secrets_gen_alnum 32)"
++    hy_obfs="$(secrets_gen_alnum 32)"
++    hy_name="$(secrets_gen_alnum 25)"
++    secrets_update_jq '.hysteria = {auth: $a, salamander: $s, config_name: $n}' \
++        --arg a "$hy_auth" --arg s "$hy_obfs" --arg n "$hy_name"
++}
++
++# Гарантирует наличие учётных данных локального SOCKS5 Xray для TeleMT
++# shellcheck disable=SC2120
++secrets_ensure_xray_socks() {
++    local rotate="${1:-}"
++    secrets_init_vault
++    if [[ "$rotate" != "--rotate" \
++        && -n "$(secrets_get '.xray_socks.user')" \
++        && -n "$(secrets_get '.xray_socks.pass')" ]]; then
++        return 0
++    fi
++    local s_user s_pass
++    s_user="$(secrets_gen_alnum 16)"
++    s_pass="$(secrets_gen_alnum 32)"
++    secrets_update_jq '.xray_socks = {user: $u, pass: $p}' --arg u "$s_user" --arg p "$s_pass"
++}
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -26,3 +26,4 @@
+     "core/acme.sh" \
+     "modules/caddy.sh" \
++    "modules/xray.sh" \
+     "modules/init_server.sh"; do
+@@ -58,4 +59,6 @@
+ # shellcheck source=modules/caddy.sh
+ source "${OMEGA_ROOT}/modules/caddy.sh"
++# shellcheck source=modules/xray.sh
++source "${OMEGA_ROOT}/modules/xray.sh"
+ # shellcheck source=modules/init_server.sh
+ source "${OMEGA_ROOT}/modules/init_server.sh"
+@@ -93,3 +96,3 @@
+     if [[ "$init_status" == "completed" ]]; then
+-        st_install="${UI_CYAN}[доступно — Этап 5.2: фундамент + Caddy/NaiveProxy]${UI_RESET}"
++        st_install="${UI_CYAN}[доступно — Этап 5.3: фундамент + Caddy + Xray]${UI_RESET}"
+     else
+@@ -144,7 +147,8 @@
+-                    ui_print_plan "Этап 5.2 — Фундамент + Установка Caddy и NaiveProxy" \
++                    ui_print_plan "Этап 5.3 — Фундамент + Caddy/NaiveProxy + Xray (XHTTP + Hysteria 2 + BLOCK)" \
+                         "Проверка RAM и настройка защищённого /swapfile 2 ГБ (если RAM < 2 ГБ)" \
+                         "Создание контрольной шифрованной резервной копии (age + SHA-256)" \
+                         "Проверка или настройка доменов, поддоменов и ACME TLS" \
+                         "Сборка единого Caddy + klzgrad/forwardproxy@naive через xcaddy и официальный Go (SHA-256)" \
+-                        "Генерация секретов NaiveProxy, модульного Caddyfile (protocols h1 h2), открытие 80/443 TCP и запуск caddy.service"
+-                    if ui_confirm "Приступить к установке Этапа 5.2?" "Y"; then
++                        "Настройка Caddy + NaiveProxy (80/443 TCP; 443 UDP свободен)" \
++                        "Установка Xray-core (SHA-256) + VLESS XHTTP (UDS + vlessenc) + Hysteria 2 (443/UDP + salamander) + BLOCK РФ + автообновление geo-баз"
++                    if ui_confirm "Приступить к установке Этапа 5.3?" "Y"; then
+@@ -167,2 +171,3 @@
+                         caddy_install_and_configure
++                        xray_install_and_configure
+                     fi

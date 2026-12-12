@@ -1,0 +1,11 @@
+--- a/core/acme.sh
++++ b/core/acme.sh
+@@ -3,7 +3,8 @@
+ 
+ # Установка официального бинарника go-acme/lego с проверкой SHA-256
++# shellcheck disable=SC2120
+ acme_install_lego() {
+     if [[ -x "$OMEGA_LEGO_BIN" && "${1:-}" != "--force" ]]; then
+         log_info "acme" "Бинарник lego уже установлен (${OMEGA_LEGO_BIN}) — пропуск загрузки."
+         return 0
+     fi

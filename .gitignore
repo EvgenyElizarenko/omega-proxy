@@ -1,0 +1,10 @@
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.bak
+*.log
+*.tar.gz
+*.tar.gz.sha256
+secrets.json
+.env

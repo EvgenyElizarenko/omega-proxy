@@ -1,0 +1,58 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -1,5 +1,6 @@
+ #!/usr/bin/env bash
+ # Omega_Proxy — глобальные константы и пути
++# shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+ readonly OMEGA_VERSION="0.3.0-stage3"
+--- a/core/checks.sh
++++ b/core/checks.sh
+@@ -7,6 +7,7 @@
+ OMEGA_ARCH=""
+ OMEGA_KERNEL=""
+ OMEGA_PRIMARY_IPV4=""
++# shellcheck disable=SC2034
+ OMEGA_HAS_IPV6=0
+ 
+ check_root_privileges() {
+@@ -99,13 +100,15 @@
+     fi
+ 
+     # Проверка наличия активного IPv6 в системе
++    # shellcheck disable=SC2034
+     OMEGA_HAS_IPV6=0
+     if [[ -d /proc/sys/net/ipv6 ]]; then
+         local all_dis def_dis lo_dis active_v6
+         all_dis="$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null || echo 1)"
+         def_dis="$(cat /proc/sys/net/ipv6/conf/default/disable_ipv6 2>/dev/null || echo 1)"
+         lo_dis="$(cat /proc/sys/net/ipv6/conf/lo/disable_ipv6 2>/dev/null || echo 1)"
+         active_v6="$(ip -6 addr show 2>/dev/null | grep -c 'inet6 ' || true)"
+         if [[ "$all_dis" != "1" || "$def_dis" != "1" || "$lo_dis" != "1" || "$active_v6" -gt 0 ]]; then
++            # shellcheck disable=SC2034
+             OMEGA_HAS_IPV6=1
+             log_warning "checks" "В системе обнаружен активный IPv6 (адресов: ${active_v6}). Будет отключён на Этапе 1."
+--- a/core/ui.sh
++++ b/core/ui.sh
+@@ -5,8 +5,10 @@
+ readonly UI_BOLD="\033[1m"
+ readonly UI_DIM="\033[2m"
+ readonly UI_RED="\033[0;31m"
++# shellcheck disable=SC2034
+ readonly UI_GREEN="\033[0;32m"
+ readonly UI_YELLOW="\033[0;33m"
++# shellcheck disable=SC2034
+ readonly UI_BLUE="\033[0;34m"
+ readonly UI_CYAN="\033[0;36m"
+ 
+--- a/modules/init_server.sh
++++ b/modules/init_server.sh
+@@ -990,6 +990,6 @@
+     # Генерация и проверка SHA256SUMS всех файлов скрипта (п. 4.8)
+     (
+-        cd "$target_dir"
++        cd "$target_dir" || exit 1
+         find . -maxdepth 2 -type f -name '*.sh' | sed 's|^\./||' | sort | xargs sha256sum > "${target_dir}/SHA256SUMS"
+     )
+     if ! verify_script_integrity "$target_dir"; then

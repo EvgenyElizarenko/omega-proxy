@@ -1,0 +1,1632 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,7 +3,7 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="1.0.0-rc1"
++readonly OMEGA_VERSION="1.0.0-rc2"
+ readonly OMEGA_SCHEMA_VERSION=1
+ 
+ readonly OMEGA_ETC_DIR="/etc/omega-proxy"
+--- a/core/domains.sh
++++ b/core/domains.sh
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
+-# Omega_Proxy — конфигурация доменов, автогенерация/ручной ввод нейтральных поддоменов и проверка DNS A/AAAA
++# Omega_Proxy — выбор протоколов, конфигурация доменов, автогенерация/ручной ввод нейтральных поддоменов и проверка DNS A/AAAA
+ 
+ readonly _OMEGA_NEUTRAL_PREFIXES=(
+     assets sync status docs console edge core metrics static hub
+@@ -9,6 +9,121 @@
+ 
+ readonly _OMEGA_FORBIDDEN_SUBDOMAIN_RE='(vpn|proxy|xray|vless|hysteria|hy2|naive|telemt|mtproto|amnezia|awg|wireguard|shadowsocks|trojan|cloak|bypass)'
+ 
++# Сессионный выбор опциональных протоколов до записи config.json
++OMEGA_SEL_PROTO_SET=0
++OMEGA_SEL_NAIVE=1
++OMEGA_SEL_AWG=1
++OMEGA_SEL_TELEMT=1
++
++# Проверка, включён ли протокол (Xray включён всегда; для старых config.json без .protocols — всё включено)
++protocols_is_enabled() {
++    local proto="$1"
++    case "$proto" in
++        xray) return 0 ;;
++        naive)
++            if [[ "${OMEGA_SEL_PROTO_SET:-0}" -eq 1 ]]; then
++                [[ "${OMEGA_SEL_NAIVE:-1}" -eq 1 ]] && return 0 || return 1
++            fi
++            ;;
++        amneziawg)
++            if [[ "${OMEGA_SEL_PROTO_SET:-0}" -eq 1 ]]; then
++                [[ "${OMEGA_SEL_AWG:-1}" -eq 1 ]] && return 0 || return 1
++            fi
++            ;;
++        telemt)
++            if [[ "${OMEGA_SEL_PROTO_SET:-0}" -eq 1 ]]; then
++                [[ "${OMEGA_SEL_TELEMT:-1}" -eq 1 ]] && return 0 || return 1
++            fi
++            ;;
++        *) return 1 ;;
++    esac
++
++    if [[ -f "$OMEGA_CONFIG_FILE" ]] && jq -e '.protocols != null' "$OMEGA_CONFIG_FILE" >/dev/null 2>&1; then
++        jq -e --arg p "$proto" '.protocols[$p] == true' "$OMEGA_CONFIG_FILE" >/dev/null 2>&1
++        return
++    fi
++    return 0
++}
++
++# Интерактивный выбор опциональных протоколов перед настройкой доменов и установкой
++protocols_select_interactive() {
++    ui_header "Выбор устанавливаемых протоколов"
++    printf '  Обязательный стек (устанавливается всегда): %bCaddy + Xray (VLESS XHTTP + Hysteria 2) + сайты + портал%b\n' "$UI_CYAN" "$UI_RESET"
++    printf '  Опциональные протоколы: NaiveProxy, AmneziaWG 3.1, TeleMT (Telegram Web Proxy)\n\n'
++
++    OMEGA_SEL_NAIVE=1
++    OMEGA_SEL_AWG=1
++    OMEGA_SEL_TELEMT=1
++
++    if ! ui_confirm "Установить все протоколы (VLESS XHTTP + Hysteria 2, NaiveProxy, AmneziaWG 3.1, TeleMT)?" "Y"; then
++        if ui_confirm "Установить протокол NaiveProxy (HTTP/2 forwardproxy)?" "Y"; then
++            OMEGA_SEL_NAIVE=1
++        else
++            OMEGA_SEL_NAIVE=0
++        fi
++        if ui_confirm "Установить протокол AmneziaWG 3.1 (UDP VPN, поддомен не требуется)?" "Y"; then
++            OMEGA_SEL_AWG=1
++        else
++            OMEGA_SEL_AWG=0
++        fi
++        if ui_confirm "Установить протокол TeleMT (Telegram Web Proxy)?" "Y"; then
++            OMEGA_SEL_TELEMT=1
++        else
++            OMEGA_SEL_TELEMT=0
++        fi
++    fi
++
++    OMEGA_SEL_PROTO_SET=1
++
++    local sub_cnt=3
++    [[ "$OMEGA_SEL_NAIVE" -eq 1 ]] && sub_cnt=$((sub_cnt + 1))
++    [[ "$OMEGA_SEL_TELEMT" -eq 1 ]] && sub_cnt=$((sub_cnt + 1))
++
++    printf '\n  Итоговая конфигурация протоколов:\n'
++    printf '    Xray (VLESS XHTTP + Hysteria 2) : %bвключён (обязательный)%b\n' "$UI_GREEN" "$UI_RESET"
++    printf '    NaiveProxy                      : %b%s%b\n' \
++        "$( [[ "$OMEGA_SEL_NAIVE" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
++        "$( [[ "$OMEGA_SEL_NAIVE" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
++    printf '    AmneziaWG 3.1                   : %b%s%b\n' \
++        "$( [[ "$OMEGA_SEL_AWG" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
++        "$( [[ "$OMEGA_SEL_AWG" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
++    printf '    TeleMT (Telegram Web Proxy)     : %b%s%b\n' \
++        "$( [[ "$OMEGA_SEL_TELEMT" -eq 1 ]] && echo "$UI_GREEN" || echo "$UI_YELLOW" )" \
++        "$( [[ "$OMEGA_SEL_TELEMT" -eq 1 ]] && echo "включён" || echo "пропущен" )" "$UI_RESET"
++    printf '    Требуется поддоменов            : %b%d%b (+ 1 основной домен = %d доменов)\n' \
++        "$UI_CYAN" "$sub_cnt" "$UI_RESET" "$((sub_cnt + 1))"
++}
++
++# Сохранение флагов .protocols в существующий config.json (когда домены переиспользуются)
++protocols_save_to_config() {
++    [[ -f "$OMEGA_CONFIG_FILE" ]] || return 0
++    local p_naive="false" p_awg="false" p_telemt="false" now tmp admin_group
++    protocols_is_enabled naive && p_naive="true"
++    protocols_is_enabled amneziawg && p_awg="true"
++    protocols_is_enabled telemt && p_telemt="true"
++
++    admin_group="$(state_get '.init.admin_user' 'root')"
++    now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
++    tmp="$(mktemp "${OMEGA_ETC_DIR}/.config.XXXXXX")"
++    chmod 0640 "$tmp"
++
++    jq \
++        --arg now "$now" \
++        --argjson pn "$p_naive" \
++        --argjson pa "$p_awg" \
++        --argjson pt "$p_telemt" \
++        '.updated_at = $now
++        | .protocols = {xray: true, naive: $pn, amneziawg: $pa, telemt: $pt}
++        | (if $pn then . else del(.domains.roles.naive) end)
++        | (if $pt then . else del(.domains.roles.telemt) end)' \
++        "$OMEGA_CONFIG_FILE" > "$tmp"
++
++    jq empty "$tmp"
++    chown "root:${admin_group}" "$tmp" 2>/dev/null || chown root:root "$tmp"
++    chmod 0640 "$tmp"
++    mv -f "$tmp" "$OMEGA_CONFIG_FILE"
++}
++
+ _domains_ensure_dns_tools() {
+     if command -v dig >/dev/null 2>&1; then
+         return 0
+@@ -30,11 +145,16 @@
+     [[ "$label" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]
+ }
+ 
+-# Криптостойкий выбор 5 уникальных нейтральных поддоменов (не раскрывают протокол)
++# Криптостойкий выбор уникальных нейтральных поддоменов только для активных ролей
+ _domains_generate_neutral_set() {
+     local base_domain="$1"
+     local -n _out_map="$2"
+-    local roles=(xhttp naive telemt hysteria portal)
++    local roles=(xhttp)
++    protocols_is_enabled naive && roles+=(naive)
++    protocols_is_enabled telemt && roles+=(telemt)
++    roles+=(hysteria portal)
++
++    _out_map=()
+     local used_prefixes=()
+     local role idx prefix suffix candidate u_p dup
+ 
+@@ -75,7 +195,7 @@
+     fi
+ }
+ 
+-# Pre-flight проверка DNS для базового домена, 5 ролей и опционально wildcard *.<base>
++# Pre-flight проверка DNS для базового домена, активных ролей и опционально wildcard *.<base>
+ domains_verify_dns() {
+     local base_domain="$1"
+     local expected_ip="$2"
+@@ -132,6 +252,11 @@
+     local portal_d="$6"
+     local mode_label="$7"
+ 
++    local p_naive="false" p_awg="false" p_telemt="false"
++    protocols_is_enabled naive && p_naive="true"
++    protocols_is_enabled amneziawg && p_awg="true"
++    protocols_is_enabled telemt && p_telemt="true"
++
+     local admin_group tmp now
+     admin_group="$(state_get '.init.admin_user' 'root')"
+     now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+@@ -139,6 +264,10 @@
+     tmp="$(mktemp "${OMEGA_ETC_DIR}/.config.XXXXXX")"
+     chmod 0640 "$tmp"
+ 
++    local jq_roles='({xhttp: $xhttp, hysteria: $hy2, portal: $portal}
++        + (if $naive != "" then {naive: $naive} else {} end)
++        + (if $telemt != "" then {telemt: $telemt} else {} end))'
++
+     if [[ -f "$OMEGA_CONFIG_FILE" ]] && jq empty "$OMEGA_CONFIG_FILE" >/dev/null 2>&1; then
+         jq \
+             --arg now "$now" \
+@@ -150,19 +279,17 @@
+             --arg telemt "$telemt_d" \
+             --arg hy2 "$hy2_d" \
+             --arg portal "$portal_d" \
+-            '.updated_at = $now
+-            | .server_ipv4 = $ip
++            --argjson pn "$p_naive" \
++            --argjson pa "$p_awg" \
++            --argjson pt "$p_telemt" \
++            ".updated_at = \$now
++            | .server_ipv4 = \$ip
++            | .protocols = {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt}
+             | .domains = {
+-                base: $base,
+-                generation_mode: $mode,
+-                roles: {
+-                    xhttp: $xhttp,
+-                    naive: $naive,
+-                    telemt: $telemt,
+-                    hysteria: $hy2,
+-                    portal: $portal
+-                }
+-            }' "$OMEGA_CONFIG_FILE" > "$tmp"
++                base: \$base,
++                generation_mode: \$mode,
++                roles: ${jq_roles}
++            }" "$OMEGA_CONFIG_FILE" > "$tmp"
+     else
+         jq -n \
+             --arg now "$now" \
+@@ -174,33 +301,45 @@
+             --arg telemt "$telemt_d" \
+             --arg hy2 "$hy2_d" \
+             --arg portal "$portal_d" \
+-            '{
+-                updated_at: $now,
+-                server_ipv4: $ip,
++            --argjson pn "$p_naive" \
++            --argjson pa "$p_awg" \
++            --argjson pt "$p_telemt" \
++            "{
++                updated_at: \$now,
++                server_ipv4: \$ip,
++                protocols: {xray: true, naive: \$pn, amneziawg: \$pa, telemt: \$pt},
+                 domains: {
+-                    base: $base,
+-                    generation_mode: $mode,
+-                    roles: {
+-                        xhttp: $xhttp,
+-                        naive: $naive,
+-                        telemt: $telemt,
+-                        hysteria: $hy2,
+-                        portal: $portal
+-                    }
++                    base: \$base,
++                    generation_mode: \$mode,
++                    roles: ${jq_roles}
+                 }
+-            }' > "$tmp"
++            }" > "$tmp"
+     fi
+ 
+     jq empty "$tmp"
+     chown "root:${admin_group}" "$tmp" 2>/dev/null || chown root:root "$tmp"
+     chmod 0640 "$tmp"
+     mv -f "$tmp" "$OMEGA_CONFIG_FILE"
+-    log_success "domains" "Конфигурация доменов сохранена в ${OMEGA_CONFIG_FILE}."
++    log_success "domains" "Конфигурация доменов и протоколов сохранена в ${OMEGA_CONFIG_FILE}."
+ }
+ 
+ domains_configure_interactive() {
+     ui_header "Настройка доменов и нейтральных поддоменов"
+ 
++    local role_keys=(xhttp)
++    local role_titles=("Xray VLESS XHTTP")
++    if protocols_is_enabled naive; then
++        role_keys+=(naive)
++        role_titles+=("NaiveProxy")
++    fi
++    if protocols_is_enabled telemt; then
++        role_keys+=(telemt)
++        role_titles+=("TeleMT Web Proxy")
++    fi
++    role_keys+=(hysteria portal)
++    role_titles+=("Xray Hysteria 2" "Портал конфигураций")
++
++    local sub_count="${#role_keys[@]}"
+     local base_domain=""
+     while true; do
+         printf '%bВведите основной домен (например, example.com): %b' "$UI_BOLD" "$UI_RESET"
+@@ -214,9 +353,9 @@
+         log_warning "domains" "Некорректный формат домена: '${base_domain}'."
+     done
+ 
+-    printf '\nВыберите способ формирования 5 нейтральных поддоменов:\n'
+-    printf '  1) Автоматическая генерация 5 нейтральных корпоративных поддоменов (рекомендуется)\n'
+-    printf '  2) Ввести 5 поддоменов вручную\n'
++    printf '\nВыберите способ формирования %d нейтральных поддоменов:\n' "$sub_count"
++    printf '  1) Автоматическая генерация %d нейтральных корпоративных поддоменов (рекомендуется)\n' "$sub_count"
++    printf '  2) Ввести %d поддоменов вручную\n' "$sub_count"
+ 
+     local sub_choice=""
+     while true; do
+@@ -229,16 +368,18 @@
+ 
+     local -A role_map=()
+     local gen_mode="auto"
++    local i r_key r_title
+ 
+     if [[ "$sub_choice" == "1" ]]; then
+         while true; do
+             _domains_generate_neutral_set "$base_domain" role_map
+-            printf '\nСгенерированные нейтральные поддомены:\n'
+-            printf '  Xray VLESS XHTTP : %b%s%b\n' "$UI_CYAN" "${role_map[xhttp]}" "$UI_RESET"
+-            printf '  NaiveProxy       : %b%s%b\n' "$UI_CYAN" "${role_map[naive]}" "$UI_RESET"
+-            printf '  TeleMT Web Proxy : %b%s%b\n' "$UI_CYAN" "${role_map[telemt]}" "$UI_RESET"
+-            printf '  Xray Hysteria 2  : %b%s%b\n' "$UI_CYAN" "${role_map[hysteria]}" "$UI_RESET"
+-            printf '  Портал конфигов  : %b%s%b\n\n' "$UI_CYAN" "${role_map[portal]}" "$UI_RESET"
++            printf '\nСгенерированные нейтральные поддомены (%d):\n' "$sub_count"
++            for (( i = 0; i < sub_count; i++ )); do
++                r_key="${role_keys[$i]}"
++                r_title="${role_titles[$i]}"
++                printf '  %-20s : %b%s%b\n' "$r_title" "$UI_CYAN" "${role_map[$r_key]}" "$UI_RESET"
++            done
++            printf '\n'
+ 
+             if ui_confirm "Использовать эти поддомены? (N — сгенерировать заново)" "Y"; then
+                 break
+@@ -246,17 +387,9 @@
+         done
+     else
+         gen_mode="manual"
+-        local role_keys=(xhttp naive telemt hysteria portal)
+-        local role_titles=(
+-            "Xray VLESS XHTTP"
+-            "NaiveProxy"
+-            "TeleMT Web Proxy"
+-            "Xray Hysteria 2"
+-            "Портал конфигураций"
+-        )
+-        local i r_key r_title raw_in fqdn dup existing_k
++        local raw_in fqdn dup existing_k
+         printf '\nМожно вводить короткое имя (например, docs-01 -> docs-01.%s) или полный FQDN.\n' "$base_domain"
+-        for (( i = 0; i < ${#role_keys[@]}; i++ )); do
++        for (( i = 0; i < sub_count; i++ )); do
+             r_key="${role_keys[$i]}"
+             r_title="${role_titles[$i]}"
+             while true; do
+@@ -311,14 +444,12 @@
+         done
+     fi
+ 
+-    # Проверка DNS перед сохранением
+-    local all_subs=(
+-        "${role_map[xhttp]}"
+-        "${role_map[naive]}"
+-        "${role_map[telemt]}"
+-        "${role_map[hysteria]}"
+-        "${role_map[portal]}"
+-    )
++    # Проверка DNS перед сохранением (только активные поддомены)
++    local all_subs=()
++    for (( i = 0; i < sub_count; i++ )); do
++        r_key="${role_keys[$i]}"
++        all_subs+=("${role_map[$r_key]}")
++    done
+ 
+     while true; do
+         if domains_verify_dns "$base_domain" "$OMEGA_PRIMARY_IPV4" 1 "${all_subs[@]}"; then
+@@ -336,8 +467,8 @@
+     domains_save_config \
+         "$base_domain" \
+         "${role_map[xhttp]}" \
+-        "${role_map[naive]}" \
+-        "${role_map[telemt]}" \
++        "${role_map[naive]:-}" \
++        "${role_map[telemt]:-}" \
+         "${role_map[hysteria]}" \
+         "${role_map[portal]}" \
+         "$gen_mode"
+--- a/modules/caddy.sh
++++ b/modules/caddy.sh
+@@ -219,7 +219,11 @@
+     acme_mode="$(jq -r '.acme.mode // "dns01"' "$OMEGA_CONFIG_FILE")"
+     acme_email="$(jq -r '.acme.email // empty' "$OMEGA_CONFIG_FILE")"
+ 
+-    if [[ -z "$base_domain" || -z "$xhttp_d" || -z "$naive_d" || -z "$telemt_d" || -z "$hy2_d" || -z "$portal_d" ]]; then
++    local naive_enabled=0 telemt_enabled=0
++    protocols_is_enabled naive && naive_enabled=1
++    protocols_is_enabled telemt && telemt_enabled=1
++
++    if [[ -z "$base_domain" || -z "$xhttp_d" || -z "$hy2_d" || -z "$portal_d" ]]         || [[ "$naive_enabled" -eq 1 && -z "$naive_d" ]]         || [[ "$telemt_enabled" -eq 1 && -z "$telemt_d" ]]; then
+         log_error "caddy" "Неполная конфигурация доменов в ${OMEGA_CONFIG_FILE}."
+         return 1
+     fi
+@@ -229,23 +233,27 @@
+         return 1
+     fi
+ 
+-    # Гарантируем секреты NaiveProxy и XHTTP-пути в централизованном хранилище (без перезаписи существующих!)
+-    secrets_ensure_naive
++    # Гарантируем секреты активных ролей в централизованном хранилище (без перезаписи существующих!)
+     secrets_ensure_xhttp_path
+-
+-    local naive_user naive_pass xhttp_path
+-    naive_user="$(secrets_get '.naive.user')"
+-    naive_pass="$(secrets_get '.naive.pass')"
++    local naive_user="" naive_pass="" xhttp_path=""
+     xhttp_path="$(secrets_get '.xhttp.path')"
++    if [[ "$naive_enabled" -eq 1 ]]; then
++        secrets_ensure_naive
++        naive_user="$(secrets_get '.naive.user')"
++        naive_pass="$(secrets_get '.naive.pass')"
++    fi
+ 
+-    if [[ -z "$naive_user" || -z "$naive_pass" || -z "$xhttp_path" ]]; then
+-        log_error "caddy" "Не удалось получить секреты NaiveProxy/XHTTP из хранилища."
++    if [[ -z "$xhttp_path" ]] || [[ "$naive_enabled" -eq 1 && ( -z "$naive_user" || -z "$naive_pass" ) ]]; then
++        log_error "caddy" "Не удалось получить секреты XHTTP/NaiveProxy из хранилища."
+         return 1
+     fi
+ 
+-    # Создаём нейтральные заглушки (если Этап 6 ещё не генерировал сайты)
++    # Создаём нейтральные заглушки только для активных доменов
++    local active_domains=("$base_domain" "$xhttp_d" "$hy2_d" "$portal_d")
++    [[ "$naive_enabled" -eq 1 ]] && active_domains+=("$naive_d")
++    [[ "$telemt_enabled" -eq 1 ]] && active_domains+=("$telemt_d")
+     local d
+-    for d in "$base_domain" "$xhttp_d" "$naive_d" "$telemt_d" "$hy2_d" "$portal_d"; do
++    for d in "${active_domains[@]}"; do
+         _caddy_ensure_placeholder_site "$d"
+     done
+ 
+@@ -334,10 +342,11 @@
+ }
+ EOF
+ 
+-    # 20-naive.caddy — NaiveProxy (forward_proxy + probe_resistance + заглушка)
+-    (
+-        umask 077
+-        cat > "${st_confd}/20-naive.caddy" <<EOF
++    # 20-naive.caddy — NaiveProxy (генерируется только если протокол включён)
++    if [[ "$naive_enabled" -eq 1 ]]; then
++        (
++            umask 077
++            cat > "${st_confd}/20-naive.caddy" <<EOF
+ ${naive_d} {
+     import omega_tls
+     import omega_sec_headers
+@@ -366,11 +375,13 @@
+     }
+ }
+ EOF
+-    )
++        )
++    fi
+ 
+-    # 30-telemt.caddy — TeleMT Web Proxy (до установки tproxy-server на Этапе 5.5 отдаёт заглушку)
+-    if systemctl is-active --quiet tproxy-server.service 2>/dev/null; then
+-        cat > "${st_confd}/30-telemt.caddy" <<EOF
++    # 30-telemt.caddy — TeleMT Web Proxy (генерируется только если протокол включён)
++    if [[ "$telemt_enabled" -eq 1 ]]; then
++        if systemctl is-active --quiet tproxy-server.service 2>/dev/null; then
++            cat > "${st_confd}/30-telemt.caddy" <<EOF
+ ${telemt_d} {
+     import omega_tls
+     import omega_sec_headers
+@@ -380,8 +391,8 @@
+     }
+ }
+ EOF
+-    else
+-        cat > "${st_confd}/30-telemt.caddy" <<EOF
++        else
++            cat > "${st_confd}/30-telemt.caddy" <<EOF
+ ${telemt_d} {
+     import omega_tls
+     import omega_sec_headers
+@@ -389,6 +400,7 @@
+     file_server
+ }
+ EOF
++        fi
+     fi
+ 
+     # 40-hysteria.caddy — TCP 443 заглушка для поддомена Hysteria 2 (UDP 443 обслуживает Xray)
+@@ -589,6 +601,11 @@
+     fi
+ 
+     tx_commit
+-    state_update_jq '.proxy.components.caddy = "installed" | .proxy.components.naiveproxy = "installed"'
+-    log_success "caddy" "Единый фронтенд Caddy + NaiveProxy успешно установлен, запущен и проверен (80/tcp, 443/tcp; 443/udp свободен)."
++    if protocols_is_enabled naive; then
++        state_update_jq '.proxy.components.caddy = "installed" | .proxy.components.naiveproxy = "installed"'
++        log_success "caddy" "Единый фронтенд Caddy + NaiveProxy успешно установлен, запущен и проверен (80/tcp, 443/tcp; 443/udp свободен)."
++    else
++        state_update_jq '.proxy.components.caddy = "installed" | .proxy.components.naiveproxy = "disabled"'
++        log_success "caddy" "Фронтенд Caddy успешно установлен, запущен и проверен (NaiveProxy отключён; 80/tcp, 443/tcp; 443/udp свободен)."
++    fi
+ }
+--- a/modules/decoys.sh
++++ b/modules/decoys.sh
+@@ -915,14 +915,30 @@
+     hy2_d="$(jq -r '.domains.roles.hysteria // empty' "$OMEGA_CONFIG_FILE")"
+     portal_d="$(jq -r '.domains.roles.portal // empty' "$OMEGA_CONFIG_FILE")"
+ 
+-    local domains=("$base_d" "$xhttp_d" "$naive_d" "$telemt_d" "$hy2_d" "$portal_d")
++    local domains=("$base_d" "$xhttp_d" "$hy2_d" "$portal_d")
++    if protocols_is_enabled naive; then
++        if [[ -z "$naive_d" ]]; then
++            log_error "decoys" "В ${OMEGA_CONFIG_FILE} не задан поддомен NaiveProxy."
++            return 1
++        fi
++        domains+=("$naive_d")
++    fi
++    if protocols_is_enabled telemt; then
++        if [[ -z "$telemt_d" ]]; then
++            log_error "decoys" "В ${OMEGA_CONFIG_FILE} не задан поддомен TeleMT."
++            return 1
++        fi
++        domains+=("$telemt_d")
++    fi
++
+     local d_chk
+     for d_chk in "${domains[@]}"; do
+         if [[ -z "$d_chk" ]]; then
+-            log_error "decoys" "В ${OMEGA_CONFIG_FILE} заполнены не все 6 доменов."
++            log_error "decoys" "В ${OMEGA_CONFIG_FILE} заполнены не все обязательные домены."
+             return 1
+         fi
+     done
++    local dom_count="${#domains[@]}"
+ 
+     local cur_ver
+     cur_ver="$(state_get '.components.decoys.design_version' '')"
+@@ -935,12 +951,16 @@
+             fi
+         done
+         if [[ "$all_present" -eq 1 ]]; then
+-            log_info "decoys" "Единое оформление (${OMEGA_PORTAL_DESIGN_VER}) уже развёрнуто для всех 6 доменов — пропуск."
++            log_info "decoys" "Единое оформление (${OMEGA_PORTAL_DESIGN_VER}) уже развёрнуто для всех ${dom_count} активных доменов — пропуск."
+             return 0
+         fi
+     fi
+ 
+-    tx_begin "install-decoys" "tproxy-server" "caddy" || return 1
++    if protocols_is_enabled telemt; then
++        tx_begin "install-decoys" "tproxy-server" "caddy" || return 1
++    else
++        tx_begin "install-decoys" "caddy" || return 1
++    fi
+     local st_dir st_www bak_www
+     st_dir="$(tx_stage_dir)"
+     st_www="${st_dir}/www"
+@@ -1057,18 +1077,18 @@
+         fi
+     done
+ 
+-    # Самопроверка: 6 уникальных index.html и отсутствие запрещённых ключевых слов прокси/VPN
++    # Самопроверка: уникальные index.html для каждого активного домена и отсутствие стоп-слов
+     local uniq_html
+     uniq_html="$(sha256sum "${st_www}/"*/index.html | awk '{print $1}' | sort -u | wc -l)"
+-    if [[ "$uniq_html" -ne 6 ]]; then
+-        tx_rollback "Ожидалось 6 уникальных index.html, получено ${uniq_html}"
++    if [[ "$uniq_html" -ne "$dom_count" ]]; then
++        tx_rollback "Ожидалось ${dom_count} уникальных index.html, получено ${uniq_html}"
+         return 1
+     fi
+     if grep -riEq '\b(xray|vless|hysteria|naiveproxy|telemt|tproxy|amnezia|wireguard|mtproto|vpn|proxy|omega_proxy)\b' "$st_www"; then
+         tx_rollback "В сгенерированных сайтах обнаружены запрещённые ключевые слова!"
+         return 1
+     fi
+-    log_success "decoys" "Сгенерирована единая тематика '${theme}' (${brand}, акцент ${accent}); проверка стоп-слов и 6/6 HTML пройдена."
++    log_success "decoys" "Сгенерирована единая тематика '${theme}' (${brand}, акцент ${accent}); проверка стоп-слов и ${dom_count}/${dom_count} HTML пройдена."
+ 
+     # Атомарная публикация
+     if [[ -d "$OMEGA_WWW_DIR" ]]; then
+@@ -1163,7 +1183,7 @@
+     local now_iso
+     now_iso="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+     tx_commit
+-    state_update_jq '.proxy.components.decoys = "installed" | .components.decoys = {design_version: $dv, theme: $th, brand: $br, accent: $acc, generated_at: $t, count: 6}' \
+-        --arg dv "$OMEGA_PORTAL_DESIGN_VER" --arg th "$theme" --arg br "$brand" --arg acc "$accent" --arg t "$now_iso"
+-    log_success "decoys" "Единое оформление (${brand}, тема '${theme}') опубликовано на всех 6 доменах и проверено по HTTPS."
++    state_update_jq '.proxy.components.decoys = "installed" | .components.decoys = {design_version: $dv, theme: $th, brand: $br, accent: $acc, generated_at: $t, count: $cnt}' \
++        --arg dv "$OMEGA_PORTAL_DESIGN_VER" --arg th "$theme" --arg br "$brand" --arg acc "$accent" --arg t "$now_iso" --argjson cnt "$dom_count"
++    log_success "decoys" "Единое оформление (${brand}, тема '${theme}') опубликовано на всех ${dom_count} доменах и проверено по HTTPS."
+ }
+--- a/modules/portal.sh
++++ b/modules/portal.sh
+@@ -399,219 +399,31 @@
+     happ_url = html.escape(c["happ_url"])
+     karing_sub_url = html.escape(c["karing_sub_url"])
+     karing_url = html.escape(c["karing_url"])
++    en = CFG.get("enabled_protocols") or {"xray": True, "naive": True, "amneziawg": True, "telemt": True}
++    en_naive = bool(en.get("naive", True))
++    en_awg = bool(en.get("amneziawg", True))
++    en_telemt = bool(en.get("telemt", True))
++
+     vless_uri = html.escape(c["vless_uri"])
+     hy2_uri = html.escape(c["hy2_uri"])
+-    naive_uri = html.escape(c["naive_uri"])
+-    naive_json = html.escape(c["naive_json"])
+-    awg_vpn_uri = html.escape(c["awg_vpn_uri"])
+-    awg_conf = html.escape(c["awg_conf"])
+-    telemt_tg = html.escape(c["telemt_tg_url"])
+-    telemt_tme = html.escape(c["telemt_tme_url"])
+-
+-    page = f"""<!DOCTYPE html>
+-<html lang="en">
+-<head>
+-  <meta charset="utf-8">
+-  <meta name="viewport" content="width=device-width, initial-scale=1">
+-  <title>Workspace Configurations — {brand}</title>
+-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+-  <link rel="stylesheet" href="/style.css">
+-  <script src="/theme.js"></script>
+-</head>
+-<body>
+-  <header class="topbar">
+-    <div class="topbar-inner">
+-      <div class="topbar-left">
+-        <a class="brand" href="/"><img src="/favicon.svg" alt=""><span>{brand}</span></a>
+-        <nav class="nav-tabs">
+-          <a class="nav-tab active" href="/">Configurations</a>
+-          <a class="nav-tab" href="/policy.html">Terms of Use</a>
+-        </nav>
+-      </div>
+-      <div class="topbar-right">
+-        <button type="button" class="icon-btn" id="themeToggleBtn">Light</button>
+-        <form method="post" action="/auth/logout" style="margin:0;">
+-          <button type="submit" class="icon-btn">Sign Out</button>
+-        </form>
+-      </div>
+-    </div>
+-  </header>
+-  <main>
+-    <div class="dash-header">
+-      <div>
+-        <span class="pill"><span class="pill-dot"></span>{html.escape(PORTAL_DOMAIN)}</span>
+-        <h1>Client Configurations &amp; Subscriptions</h1>
+-      </div>
+-    </div>
+-
+-    <div class="tabs-bar" role="tablist">
+-      <button type="button" class="tab-btn active" data-tab-target="tab-subs">Subscriptions (HAPP / Karing)</button>
+-      <button type="button" class="tab-btn" data-tab-target="tab-vless">VLESS XHTTP</button>
+-      <button type="button" class="tab-btn" data-tab-target="tab-hy2">Hysteria 2</button>
+-      <button type="button" class="tab-btn" data-tab-target="tab-naive">NaiveProxy</button>
+-      <button type="button" class="tab-btn" data-tab-target="tab-awg">AmneziaWG 3.1</button>
+-      <button type="button" class="tab-btn" data-tab-target="tab-awg-routing">Amnezia Routing</button>
+-      <button type="button" class="tab-btn" data-tab-target="tab-telemt">TeleMT Web</button>
+-    </div>
+-
+-    <section class="card tab-panel active" id="tab-subs">
+-      <h2>Client Subscriptions &amp; Routing</h2>
+-      <p class="subtitle">HAPP subscription is delivered in full Xray JSON format with built-in routing (RU &amp; LAN direct, torrents &amp; ads blocked, global traffic proxied; XHTTP <code>mode: stream-up</code>, <code>fingerprint: {xhttp_fp}</code>).</p>
+-
+-      <div class="sub-card">
+-        <strong>HAPP Deep Link (JSON Subscription + Routing)</strong>
+-        <div class="code-box" id="code-happ">{happ_url}</div>
+-        <div class="actions-row">
+-          <a class="btn btn-primary btn-sm" href="{happ_url}">Import in HAPP</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-happ">Copy HAPP Link</button>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-happ-json-url">Copy JSON URL</button>
+-          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/happ" data-qr-title="HAPP Subscription (JSON + Routing)">QR</button>
+-          <a class="btn btn-secondary btn-sm" href="https://www.happ.su/main" target="_blank" rel="noopener noreferrer">Download App</a>
+-        </div>
+-        <div class="subtitle" style="margin:6px 0 4px;font-size:0.82rem;">Direct JSON Subscription URL:</div>
+-        <div class="code-box" id="code-happ-json-url" style="margin-bottom:0;">{happ_sub_url}</div>
+-      </div>
+-
+-      <div class="sub-card" style="margin-bottom:0;">
+-        <strong>Karing Deep Link</strong>
+-        <div class="code-box" id="code-karing">{karing_url}</div>
+-        <div class="actions-row">
+-          <a class="btn btn-primary btn-sm" href="{karing_url}">Import in Karing</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-karing">Copy Karing Link</button>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-karing-url">Copy Sub URL</button>
+-          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/karing" data-qr-title="Karing Subscription">QR</button>
+-          <a class="btn btn-secondary btn-sm" href="https://karing.app/download" target="_blank" rel="noopener noreferrer">Download App</a>
+-        </div>
+-        <div class="subtitle" style="margin:6px 0 4px;font-size:0.82rem;">Direct Base64 Subscription URL:</div>
+-        <div class="code-box" id="code-karing-url" style="margin-bottom:0;">{karing_sub_url}</div>
+-      </div>
+-    </section>
+-
+-    <section class="card tab-panel" id="tab-vless">
+-      <h2>VLESS XHTTP + ML-KEM Encryption</h2>
+-      <div class="code-box" id="code-vless">{vless_uri}</div>
+-      <div class="actions-row">
+-        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-vless">Copy URI</button>
+-        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/vless" data-qr-title="VLESS XHTTP (stream-up)">QR</button>
+-      </div>
+-      <table class="kv-table">
+-        <tr><th>Host / SNI</th><td>{html.escape(c["xhttp_domain"])}</td></tr>
+-        <tr><th>Port</th><td>443 / TCP (HTTP/2 Caddy UDS)</td></tr>
+-        <tr><th>Mode / FP</th><td>mode=stream-up &middot; fp={xhttp_fp}</td></tr>
+-        <tr><th>Transport</th><td>XHTTP + VLESS Encryption (mlkem768x25519plus)</td></tr>
+-      </table>
+-    </section>
+-
+-    <section class="card tab-panel" id="tab-hy2">
+-      <h2>Hysteria 2 + Salamander Obfuscation</h2>
+-      <div class="code-box" id="code-hy2">{hy2_uri}</div>
+-      <div class="actions-row">
+-        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-hy2">Copy URI</button>
+-        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/hy2" data-qr-title="Hysteria 2 + Salamander">QR</button>
+-      </div>
+-      <table class="kv-table">
+-        <tr><th>Host / SNI</th><td>{html.escape(c["hy2_domain"])}</td></tr>
+-        <tr><th>Port</th><td>443 / UDP</td></tr>
+-        <tr><th>Obfuscation</th><td>Salamander + BBR congestion control</td></tr>
+-      </table>
+-    </section>
+-
+-    <section class="card tab-panel" id="tab-naive">
+-      <h2>NaiveProxy (HTTP/2 ForwardProxy)</h2>
+-      <div class="code-box" id="code-naive">{naive_uri}</div>
+-      <div class="actions-row">
+-        <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-naive">Copy URI</button>
+-        <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/naive" data-qr-title="NaiveProxy">QR</button>
+-      </div>
+-      <strong>Desktop Client config.json</strong>
+-      <div class="code-box" id="code-naive-json">{naive_json}</div>
+-      <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-naive-json">Copy JSON</button>
+-    </section>
+-
+-    <section class="card tab-panel" id="tab-awg">
+-      <h2>AmneziaWG 3.1 (MTU 1280 + HeaderProtection)</h2>
+-      <div class="sub-card">
+-        <strong>AmneziaVPN Key (Base64 <code>vpn://</code>)</strong>
+-        <p class="subtitle" style="margin:6px 0 10px;">Paste directly into AmneziaVPN (&ldquo;I have the data to connect&rdquo; &rarr; Key). Uses compatible <code>I1 = &lt;b 0xc700000001&gt;&lt;r 32&gt;</code> without <code>&lt;c&gt;</code>/<code>&lt;t&gt;</code> tags.</p>
+-        <div class="code-box" id="code-awg-vpn">{awg_vpn_uri}</div>
+-        <div class="actions-row" style="margin-bottom:0;">
+-          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-awg-vpn">Copy vpn:// Key</button>
+-          <a class="btn btn-secondary btn-sm" href="https://amnezia.org/downloads" target="_blank" rel="noopener noreferrer">Download AmneziaVPN</a>
+-        </div>
+-      </div>
+-
+-      <div class="sub-card" style="margin-bottom:0;">
+-        <strong>Raw Configuration File (<code>.conf</code>)</strong>
+-        <div class="actions-row" style="margin-top:10px;">
+-          <a class="btn btn-primary btn-sm" href="/download/amneziawg.conf">Download .conf File</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-awg">Copy .conf</button>
+-        </div>
+-        <div class="code-box" id="code-awg" style="margin-bottom:0;">{awg_conf}</div>
+-      </div>
+-    </section>
++    naive_uri = html.escape(c.get("naive_uri", ""))
++    naive_json = html.escape(c.get("naive_json", ""))
++    awg_vpn_uri = html.escape(c.get("awg_vpn_uri", ""))
++    awg_conf = html.escape(c.get("awg_conf", ""))
++    telemt_tg = html.escape(c.get("telemt_tg_url", ""))
++    telemt_tme = html.escape(c.get("telemt_tme_url", ""))
++    telemt_srv_path = html.escape(c.get("telemt_server_path", ""))
++    telemt_enc_sec = html.escape(c.get("telemt_encoded_secret", ""))
++
++    tab_btn_naive = '      <button type="button" class="tab-btn" data-tab-target="tab-naive">NaiveProxy</button>\n' if en_naive else ""
++    tab_btn_awg = (
++        '      <button type="button" class="tab-btn" data-tab-target="tab-awg">AmneziaWG 3.1</button>\n'
++        '      <button type="button" class="tab-btn" data-tab-target="tab-awg-routing">Amnezia Routing</button>\n'
++    ) if en_awg else ""
++    tab_btn_telemt = '      <button type="button" class="tab-btn" data-tab-target="tab-telemt">TeleMT Web</button>\n' if en_telemt else ""
+ 
+-    <section class="card tab-panel" id="tab-awg-routing">
+-      <h2>AmneziaVPN Split Tunneling (Routing Rules)</h2>
+-      <div class="alert-info">
+-        Импорт в <strong>AmneziaVPN &rarr; Настройки &rarr; Раздельное туннелирование &rarr; Сайты</strong>: выберите режим <strong>&laquo;Адреса из списка не должны открываться через VPN&raquo;</strong>, нажмите <strong>&vellip; &rarr; Заменить список сайтов</strong> и загрузите скачанный файл.
+-      </div>
+-
+-      <div class="sub-card">
+-        <strong>1. amnezia.json</strong>
+-        <p class="subtitle" style="margin:6px 0 4px;">2000+ доменов российских сервисов + локальные зоны (localhost, lan, home.arpa)</p>
+-        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Точечный обход: только известные RU-сервисы идут мимо VPN.</p>
+-        <div class="code-box" id="code-amz-domains">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia.json</div>
+-        <div class="actions-row" style="margin-bottom:0;">
+-          <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia.json" target="_blank" rel="noopener noreferrer">Download amnezia.json</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-domains">Copy Link</button>
+-        </div>
+-      </div>
+-
+-      <div class="sub-card">
+-        <strong>2. amnezia-ip-lite.json</strong>
+-        <p class="subtitle" style="margin:6px 0 4px;">~650 IPv4-подсетей &mdash; только сети, где реально живут сервисы из наших категорий</p>
+-        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Android и iOS. Компактный и точный: работает там, где полный IP-список не поднимается.</p>
+-        <div class="code-box" id="code-amz-ip-lite">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip-lite.json</div>
+-        <div class="actions-row" style="margin-bottom:0;">
+-          <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip-lite.json" target="_blank" rel="noopener noreferrer">Download amnezia-ip-lite.json</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-ip-lite">Copy Link</button>
+-        </div>
+-      </div>
+-
+-      <div class="sub-card" style="margin-bottom:0;">
+-        <strong>3. amnezia-ip.json</strong>
+-        <p class="subtitle" style="margin:6px 0 4px;">12 800+ IPv4-подсетей (CIDR) &mdash; весь российский сегмент интернета</p>
+-        <p class="subtitle" style="margin:0 0 10px;"><strong>Назначение:</strong> Десктоп, максимальное покрытие: любой RU-адрес идёт напрямую.</p>
+-        <div class="code-box" id="code-amz-ip">https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip.json</div>
+-        <div class="actions-row" style="margin-bottom:0;">
+-          <a class="btn btn-primary btn-sm" href="https://github.com/lib4u/amnezia-tunneling-ru/releases/download/latest/amnezia-ip.json" target="_blank" rel="noopener noreferrer">Download amnezia-ip.json</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-amz-ip">Copy Link</button>
+-        </div>
+-      </div>
+-    </section>
+-
+-    <section class="card tab-panel" id="tab-telemt">
+-      <h2>TeleMT Telegram WEB Proxy</h2>
+-      <div class="sub-card">
+-        <strong>Telegram Deep Link (tg://webproxy)</strong>
+-        <div class="code-box" id="code-tg">{telemt_tg}</div>
+-        <div class="actions-row" style="margin-bottom:0;">
+-          <button type="button" class="btn btn-primary btn-sm" data-copy-target="code-tg">Copy tg:// Link</button>
+-          <a class="btn btn-secondary btn-sm" href="{telemt_tg}">Open in Telegram</a>
+-          <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/telemt" data-qr-title="Telegram WEB Proxy">QR</button>
+-        </div>
+-      </div>
+-      <div class="sub-card" style="margin-bottom:0;">
+-        <strong>Web Link (https://t.me/webproxy)</strong>
+-        <div class="code-box" id="code-tme">{telemt_tme}</div>
+-        <button type="button" class="btn btn-secondary btn-sm" data-copy-target="code-tme">Copy t.me Link</button>
+-      </div>
+-      <table class="kv-table">
+-        <tr><th>Server / Path</th><td>{html.escape(c["telemt_server_path"])}</td></tr>
+-        <tr><th>Encoded Secret</th><td>{html.escape(c["telemt_encoded_secret"])}</td></tr>
+-      </table>
+-    </section>
+-  </main>
++    sec_naive = f"""
++{sec_naive}{sec_awg}{sec_telemt}  </main>
+ 
+   <div class="modal-backdrop" id="qrModal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+     <div class="modal-box">
+@@ -781,6 +593,9 @@
+ 
+             # 4. File downloads (.conf & Amnezia routing JSON)
+             if path == "/download/amneziawg.conf":
++                if not CFG.get("enabled_protocols", {}).get("amneziawg", True) or not CFG["clients"].get("awg_conf"):
++                    self._send(404, b"Not found", "text/plain; charset=utf-8")
++                    return
+                 body = CFG["clients"]["awg_conf"].encode("utf-8")
+                 fname = CFG["clients"]["awg_filename"]
+                 self._send(
+@@ -920,12 +735,21 @@
+     with open(xray_path, "r", encoding="utf-8") as f:
+         xcfg = json.load(f)
+ 
++if "protocols" in ocfg and isinstance(ocfg["protocols"], dict):
++    en_naive = bool(ocfg["protocols"].get("naive", False))
++    en_awg = bool(ocfg["protocols"].get("amneziawg", False))
++    en_telemt = bool(ocfg["protocols"].get("telemt", False))
++else:
++    en_naive = True
++    en_awg = True
++    en_telemt = True
++
+ domains = ocfg["domains"]
+ roles = domains["roles"]
+ base_d = domains["base"]
+ xhttp_d = roles["xhttp"]
+-naive_d = roles["naive"]
+-telemt_d = roles["telemt"]
++naive_d = roles.get("naive", "") if en_naive else ""
++telemt_d = roles.get("telemt", "") if en_telemt else ""
+ hy2_d = roles["hysteria"]
+ portal_d = roles["portal"]
+ 
+@@ -975,7 +799,7 @@
+ telemt_sec = sec.get("telemt") or {}
+ portal_sec = sec.get("portal") or {}
+ 
+-for name, val in [
++required_items = [
+     ("portal.user", portal_sec.get("user")),
+     ("portal.password", portal_sec.get("password")),
+     ("portal.cookie_secret", portal_sec.get("cookie_secret")),
+@@ -983,10 +807,14 @@
+     ("xhttp.uuid", xhttp_uuid),
+     ("xhttp.path", xhttp_path),
+     ("hysteria2.auth", hy2_auth),
+-    ("naive.user", naive_u),
+-    ("amneziawg.port", awg_sec.get("port")),
+-    ("telemt.secret", telemt_sec.get("secret")),
+-]:
++]
++if en_naive:
++    required_items.extend([("naive.domain", naive_d), ("naive.user", naive_u), ("naive.pass", naive_p)])
++if en_awg:
++    required_items.append(("amneziawg.port", awg_sec.get("port")))
++if en_telemt:
++    required_items.extend([("telemt.domain", telemt_d), ("telemt.secret", telemt_sec.get("secret"))])
++for name, val in required_items:
+     if not val:
+         raise SystemExit(f"Missing required secret: {name}")
+ 
+@@ -1008,16 +836,20 @@
+     f"#Omega-Hysteria2"
+ )
+ 
+-q_nu = urllib.parse.quote(naive_u, safe="")
+-q_np = urllib.parse.quote(naive_p, safe="")
+-naive_uri = f"naive+https://{q_nu}:{q_np}@{naive_d}:443#Omega-NaiveProxy"
+-naive_json = json.dumps(
+-    {
+-        "listen": "socks://127.0.0.1:1080",
+-        "proxy": f"https://{naive_u}:{naive_p}@{naive_d}:443",
+-    },
+-    indent=2,
+-)
++if en_naive:
++    q_nu = urllib.parse.quote(naive_u, safe="")
++    q_np = urllib.parse.quote(naive_p, safe="")
++    naive_uri = f"naive+https://{q_nu}:{q_np}@{naive_d}:443#Omega-NaiveProxy"
++    naive_json = json.dumps(
++        {
++            "listen": "socks://127.0.0.1:1080",
++            "proxy": f"https://{naive_u}:{naive_p}@{naive_d}:443",
++        },
++        indent=2,
++    )
++else:
++    naive_uri = ""
++    naive_json = ""
+ 
+ # 2. HAPP JSON-подписка с маршрутизацией (RU & LAN direct, torrent/ads block, остальное proxy)
+ common_routing = {
+@@ -1210,130 +1042,142 @@
+ happ_sub_url = f"https://{portal_d}/sub/happ/{sub_token}"
+ happ_url = f"happ://add/{happ_sub_url}"
+ 
+-karing_raw = "\n".join([vless_uri, hy2_uri, naive_uri]) + "\n"
++karing_uris = [vless_uri, hy2_uri] + ([naive_uri] if en_naive and naive_uri else [])
++karing_raw = "\n".join(karing_uris) + "\n"
+ karing_sub_b64 = base64.b64encode(karing_raw.encode("utf-8")).decode("ascii")
+ karing_sub_url = f"https://{portal_d}/sub/{sub_token}"
+ karing_url = f"karing://install-config?url={urllib.parse.quote(karing_sub_url, safe='')}"
+ 
+ # 4. AmneziaWG 3.1 (.conf + vpn:// Base64URL Qt qCompress) — I1 без тегов c и t
+-raw_i1 = str(awg_sec.get("i1") or "")
+-if not raw_i1 or "<t>" in raw_i1 or "<c>" in raw_i1:
+-    safe_i1 = "<b 0xc700000001><r 32>"
+-else:
+-    safe_i1 = raw_i1
+-
+-awg_port = int(awg_sec["port"])
+-awg_endpoint = f"{pub_ip}:{awg_port}"
+-awg_lines = [
+-    "[Interface]",
+-    "Address = 10.88.0.2/32",
+-    f"PrivateKey = {awg_sec['client_private_key']}",
+-    "DNS = 1.1.1.1, 8.8.8.8",
+-    "MTU = 1280",
+-    f"Jc = {awg_sec['jc']}",
+-    f"Jmin = {awg_sec['jmin']}",
+-    f"Jmax = {awg_sec['jmax']}",
+-    f"S1 = {awg_sec['s1']}",
+-    f"S2 = {awg_sec['s2']}",
+-    f"S3 = {awg_sec['s3']}",
+-    f"S4 = {awg_sec['s4']}",
+-    f"H1 = {awg_sec['h1']}",
+-    f"H2 = {awg_sec['h2']}",
+-    f"H3 = {awg_sec['h3']}",
+-    f"H4 = {awg_sec['h4']}",
+-    f"HeaderProtectionKey = {awg_sec['header_protection_key']}",
+-    "RandomTrailers = on",
+-]
+-if awg_sec.get("content_padding_addition"):
+-    awg_lines.append(f"ContentPaddingAddition = {awg_sec['content_padding_addition']}")
+-awg_lines.append(f"I1 = {safe_i1}")
+-awg_lines.extend([
+-    "",
+-    "[Peer]",
+-    f"PublicKey = {awg_sec['server_public_key']}",
+-    f"PresharedKey = {awg_sec['preshared_key']}",
+-    f"Endpoint = {awg_endpoint}",
+-    "AllowedIPs = 0.0.0.0/0",
+-    "PersistentKeepalive = 25",
+-    "",
+-])
+-awg_conf = "\n".join(awg_lines)
+-awg_filename = f"{awg_sec.get('config_name', 'amneziawg')}.conf"
+-
+-awg_inner = {
+-    "H1": str(awg_sec["h1"]),
+-    "H2": str(awg_sec["h2"]),
+-    "H3": str(awg_sec["h3"]),
+-    "H4": str(awg_sec["h4"]),
+-    "I1": safe_i1,
+-    "Jc": str(awg_sec["jc"]),
+-    "Jmin": str(awg_sec["jmin"]),
+-    "Jmax": str(awg_sec["jmax"]),
+-    "S1": str(awg_sec["s1"]),
+-    "S2": str(awg_sec["s2"]),
+-    "S3": str(awg_sec["s3"]),
+-    "S4": str(awg_sec["s4"]),
+-    "HeaderProtectionKey": awg_sec["header_protection_key"],
+-    "RandomTrailers": "on",
+-    "ContentPaddingAddition": str(awg_sec.get("content_padding_addition", "16-64")),
+-    "allowed_ips": ["0.0.0.0/0"],
+-    "client_ip": "10.88.0.2",
+-    "client_priv_key": awg_sec["client_private_key"],
+-    "client_pub_key": awg_sec["client_public_key"],
+-    "config": awg_conf,
+-    "hostName": pub_ip,
+-    "mtu": "1280",
+-    "persistent_keep_alive": "25",
+-    "port": awg_port,
+-    "psk_key": awg_sec["preshared_key"],
+-    "server_pub_key": awg_sec["server_public_key"],
+-}
++if en_awg:
++    raw_i1 = str(awg_sec.get("i1") or "")
++    if not raw_i1 or "<t>" in raw_i1 or "<c>" in raw_i1:
++        safe_i1 = "<b 0xc700000001><r 32>"
++    else:
++        safe_i1 = raw_i1
++
++    awg_port = int(awg_sec["port"])
++    awg_endpoint = f"{pub_ip}:{awg_port}"
++    awg_lines = [
++        "[Interface]",
++        "Address = 10.88.0.2/32",
++        f"PrivateKey = {awg_sec['client_private_key']}",
++        "DNS = 1.1.1.1, 8.8.8.8",
++        "MTU = 1280",
++        f"Jc = {awg_sec['jc']}",
++        f"Jmin = {awg_sec['jmin']}",
++        f"Jmax = {awg_sec['jmax']}",
++        f"S1 = {awg_sec['s1']}",
++        f"S2 = {awg_sec['s2']}",
++        f"S3 = {awg_sec['s3']}",
++        f"S4 = {awg_sec['s4']}",
++        f"H1 = {awg_sec['h1']}",
++        f"H2 = {awg_sec['h2']}",
++        f"H3 = {awg_sec['h3']}",
++        f"H4 = {awg_sec['h4']}",
++        f"HeaderProtectionKey = {awg_sec['header_protection_key']}",
++        "RandomTrailers = on",
++    ]
++    if awg_sec.get("content_padding_addition"):
++        awg_lines.append(f"ContentPaddingAddition = {awg_sec['content_padding_addition']}")
++    awg_lines.append(f"I1 = {safe_i1}")
++    awg_lines.extend([
++        "",
++        "[Peer]",
++        f"PublicKey = {awg_sec['server_public_key']}",
++        f"PresharedKey = {awg_sec['preshared_key']}",
++        f"Endpoint = {awg_endpoint}",
++        "AllowedIPs = 0.0.0.0/0",
++        "PersistentKeepalive = 25",
++        "",
++    ])
++    awg_conf = "\n".join(awg_lines)
++    awg_filename = f"{awg_sec.get('config_name', 'amneziawg')}.conf"
++
++    awg_inner = {
++        "H1": str(awg_sec["h1"]),
++        "H2": str(awg_sec["h2"]),
++        "H3": str(awg_sec["h3"]),
++        "H4": str(awg_sec["h4"]),
++        "I1": safe_i1,
++        "Jc": str(awg_sec["jc"]),
++        "Jmin": str(awg_sec["jmin"]),
++        "Jmax": str(awg_sec["jmax"]),
++        "S1": str(awg_sec["s1"]),
++        "S2": str(awg_sec["s2"]),
++        "S3": str(awg_sec["s3"]),
++        "S4": str(awg_sec["s4"]),
++        "HeaderProtectionKey": awg_sec["header_protection_key"],
++        "RandomTrailers": "on",
++        "ContentPaddingAddition": str(awg_sec.get("content_padding_addition", "16-64")),
++        "allowed_ips": ["0.0.0.0/0"],
++        "client_ip": "10.88.0.2",
++        "client_priv_key": awg_sec["client_private_key"],
++        "client_pub_key": awg_sec["client_public_key"],
++        "config": awg_conf,
++        "hostName": pub_ip,
++        "mtu": "1280",
++        "persistent_keep_alive": "25",
++        "port": awg_port,
++        "psk_key": awg_sec["preshared_key"],
++        "server_pub_key": awg_sec["server_public_key"],
++    }
+ 
+-awg_outer = {
+-    "containers": [
+-        {
+-            "awg": {
+-                "H1": str(awg_sec["h1"]),
+-                "H2": str(awg_sec["h2"]),
+-                "H3": str(awg_sec["h3"]),
+-                "H4": str(awg_sec["h4"]),
+-                "I1": safe_i1,
+-                "Jc": str(awg_sec["jc"]),
+-                "Jmin": str(awg_sec["jmin"]),
+-                "Jmax": str(awg_sec["jmax"]),
+-                "S1": str(awg_sec["s1"]),
+-                "S2": str(awg_sec["s2"]),
+-                "S3": str(awg_sec["s3"]),
+-                "S4": str(awg_sec["s4"]),
+-                "isThirdPartyConfig": True,
+-                "last_config": json.dumps(awg_inner, separators=(",", ":")),
+-                "port": str(awg_port),
+-                "transport_proto": "udp",
+-            },
+-            "container": "amnezia-awg",
+-        }
+-    ],
+-    "defaultContainer": "amnezia-awg",
+-    "description": "Omega AmneziaWG 3.1",
+-    "dns1": "1.1.1.1",
+-    "dns2": "8.8.8.8",
+-    "hostName": pub_ip,
+-}
++    awg_outer = {
++        "containers": [
++            {
++                "awg": {
++                    "H1": str(awg_sec["h1"]),
++                    "H2": str(awg_sec["h2"]),
++                    "H3": str(awg_sec["h3"]),
++                    "H4": str(awg_sec["h4"]),
++                    "I1": safe_i1,
++                    "Jc": str(awg_sec["jc"]),
++                    "Jmin": str(awg_sec["jmin"]),
++                    "Jmax": str(awg_sec["jmax"]),
++                    "S1": str(awg_sec["s1"]),
++                    "S2": str(awg_sec["s2"]),
++                    "S3": str(awg_sec["s3"]),
++                    "S4": str(awg_sec["s4"]),
++                    "isThirdPartyConfig": True,
++                    "last_config": json.dumps(awg_inner, separators=(",", ":")),
++                    "port": str(awg_port),
++                    "transport_proto": "udp",
++                },
++                "container": "amnezia-awg",
++            }
++        ],
++        "defaultContainer": "amnezia-awg",
++        "description": "Omega AmneziaWG 3.1",
++        "dns1": "1.1.1.1",
++        "dns2": "8.8.8.8",
++        "hostName": pub_ip,
++    }
+ 
+-awg_raw_bytes = json.dumps(awg_outer, separators=(",", ":")).encode("utf-8")
+-awg_qcomp = struct.pack(">I", len(awg_raw_bytes)) + zlib.compress(awg_raw_bytes, 9)
+-awg_vpn_uri = "vpn://" + base64.urlsafe_b64encode(awg_qcomp).rstrip(b"=").decode("ascii")
++    awg_raw_bytes = json.dumps(awg_outer, separators=(",", ":")).encode("utf-8")
++    awg_qcomp = struct.pack(">I", len(awg_raw_bytes)) + zlib.compress(awg_raw_bytes, 9)
++    awg_vpn_uri = "vpn://" + base64.urlsafe_b64encode(awg_qcomp).rstrip(b"=").decode("ascii")
++else:
++    awg_conf = ""
++    awg_filename = "amneziawg.conf"
++    awg_vpn_uri = ""
+ 
+ # 5. Правила маршрутизации AmneziaVPN подключаются напрямую из lib4u/amnezia-tunneling-ru
+ 
+ # 6. TeleMT Telegram WEB Proxy
+-t_secret_hex = telemt_sec["secret"]
+-t_bp = telemt_sec["base_path"]
+-t_enc_secret = base64.urlsafe_b64encode(b"\x70" + bytes.fromhex(t_secret_hex)).rstrip(b"=").decode("ascii")
+-t_srv_path = f"{telemt_d}/{t_bp}"
+-t_srv_q = urllib.parse.quote(t_srv_path, safe="")
+-telemt_tg_url = f"tg://webproxy?server={t_srv_q}&secret={t_enc_secret}"
+-telemt_tme_url = f"https://t.me/webproxy?server={t_srv_q}&secret={t_enc_secret}"
++if en_telemt:
++    t_secret_hex = telemt_sec["secret"]
++    t_bp = telemt_sec["base_path"]
++    t_enc_secret = base64.urlsafe_b64encode(b"\x70" + bytes.fromhex(t_secret_hex)).rstrip(b"=").decode("ascii")
++    t_srv_path = f"{telemt_d}/{t_bp}"
++    t_srv_q = urllib.parse.quote(t_srv_path, safe="")
++    telemt_tg_url = f"tg://webproxy?server={t_srv_q}&secret={t_enc_secret}"
++    telemt_tme_url = f"https://t.me/webproxy?server={t_srv_q}&secret={t_enc_secret}"
++else:
++    t_enc_secret = ""
++    t_srv_path = ""
++    telemt_tg_url = ""
++    telemt_tme_url = ""
+ 
+ # 7. scrypt-хеш пароля (открытый пароль в portal.json не хранится)
+ salt = os.urandom(16)
+@@ -1346,7 +1190,24 @@
+     dklen=32,
+ )
+ 
++qr_targets = {
++    "happ": happ_url,
++    "karing": karing_url,
++    "vless": vless_uri,
++    "hy2": hy2_uri,
++}
++if en_naive and naive_uri:
++    qr_targets["naive"] = naive_uri
++if en_telemt and telemt_tg_url:
++    qr_targets["telemt"] = telemt_tg_url
++
+ payload = {
++    "enabled_protocols": {
++        "xray": True,
++        "naive": en_naive,
++        "amneziawg": en_awg,
++        "telemt": en_telemt,
++    },
+     "domains": {"base": base_d, "portal": portal_d},
+     "auth": {
+         "user": portal_sec["user"],
+@@ -1380,14 +1241,7 @@
+         "telemt_server_path": t_srv_path,
+         "telemt_encoded_secret": t_enc_secret,
+     },
+-    "qr_targets": {
+-        "happ": happ_url,
+-        "karing": karing_url,
+-        "vless": vless_uri,
+-        "hy2": hy2_uri,
+-        "naive": naive_uri,
+-        "telemt": telemt_tg_url,
+-    },
++    "qr_targets": qr_targets,
+ }
+ 
+ old_umask = os.umask(0o077)
+@@ -1560,7 +1414,9 @@
+     _portal_install_deps || return 1
+     _portal_ensure_user_and_dirs
+     _portal_choose_credentials || return 1
+-    _portal_sanitize_awg_i1
++    if protocols_is_enabled amneziawg; then
++        _portal_sanitize_awg_i1
++    fi
+ 
+     local pub_ip
+     pub_ip="$(_portal_detect_public_ipv4)"
+--- a/modules/maintenance.sh
++++ b/modules/maintenance.sh
+@@ -61,8 +61,12 @@
+     ui_line
+ 
+     printf '%bСлужбы systemd:%b\n' "$UI_BOLD" "$UI_RESET"
++    local svcs=(caddy.service xray.service)
++    protocols_is_enabled amneziawg && svcs+=(awg-quick@awg0.service)
++    protocols_is_enabled telemt && svcs+=(telemt.service tproxy-server.service)
++    svcs+=(omega-portal.service nftables.service fail2ban.service)
+     local svc st
+-    for svc in caddy.service xray.service awg-quick@awg0.service telemt.service tproxy-server.service omega-portal.service nftables.service fail2ban.service; do
++    for svc in "${svcs[@]}"; do
+         st="$(systemctl is-active "$svc" 2>/dev/null || echo "inactive")"
+         if [[ "$st" == "active" ]]; then
+             printf '  %b[ACTIVE]%b   %s\n' "$UI_GREEN" "$UI_RESET" "$svc"
+@@ -88,11 +92,13 @@
+     else
+         printf '  %b[FAIL]%b Portal UDS: %s отсутствует\n' "$UI_RED" "$UI_RESET" "$p_sock"
+     fi
+-    rdy="$(curl -4fsS --max-time 3 "http://${tproxy_adm}/readyz" 2>/dev/null || true)"
+-    if [[ -n "$rdy" ]]; then
+-        printf '  %b[OK]%b   tproxy /readyz: %s\n' "$UI_GREEN" "$UI_RESET" "$rdy"
+-    else
+-        printf '  %b[FAIL]%b tproxy /readyz не отвечает (%s)\n' "$UI_RED" "$UI_RESET" "$tproxy_adm"
++    if protocols_is_enabled telemt; then
++        rdy="$(curl -4fsS --max-time 3 "http://${tproxy_adm}/readyz" 2>/dev/null || true)"
++        if [[ -n "$rdy" ]]; then
++            printf '  %b[OK]%b   tproxy /readyz: %s\n' "$UI_GREEN" "$UI_RESET" "$rdy"
++        else
++            printf '  %b[FAIL]%b tproxy /readyz не отвечает (%s)\n' "$UI_RED" "$UI_RESET" "$tproxy_adm"
++        fi
+     fi
+ 
+     ui_line
+@@ -265,11 +271,11 @@
+         state_update_jq '.proxy.components.xray = "rotating"'
+         xray_install_and_configure || return 1
+     fi
+-    if [[ "$need_awg" -eq 1 ]]; then
++    if [[ "$need_awg" -eq 1 ]] && protocols_is_enabled amneziawg; then
+         state_update_jq '.proxy.components.amneziawg = "rotating"'
+         amneziawg_install_and_configure || return 1
+     fi
+-    if [[ "$need_telemt" -eq 1 || "$need_caddy" -eq 1 ]]; then
++    if [[ "$need_telemt" -eq 1 || "$need_caddy" -eq 1 ]] && protocols_is_enabled telemt; then
+         state_update_jq '.proxy.components.telemt = "rotating"'
+         telemt_install_and_configure || return 1
+     fi
+@@ -321,7 +327,9 @@
+                 ui_pause
+                 ;;
+             4)
+-                if ui_confirm "Ротировать учётные данные NaiveProxy?" "N"; then
++                if ! protocols_is_enabled naive; then
++                    log_warning "maintenance" "Протокол NaiveProxy не установлен на этом сервере."
++                elif ui_confirm "Ротировать учётные данные NaiveProxy?" "N"; then
+                     backup_create "pre-rotate-naive" >/dev/null || return 1
+                     secrets_ensure_naive --rotate || return 1
+                     _maint_apply_rotated_stack 1 0 0 0 && \
+@@ -330,7 +338,9 @@
+                 ui_pause
+                 ;;
+             5)
+-                if ui_confirm "Ротировать ключи AmneziaWG 3.1 (старый .conf и vpn:// перестанут работать)?" "N"; then
++                if ! protocols_is_enabled amneziawg; then
++                    log_warning "maintenance" "Протокол AmneziaWG 3.1 не установлен на этом сервере."
++                elif ui_confirm "Ротировать ключи AmneziaWG 3.1 (старый .conf и vpn:// перестанут работать)?" "N"; then
+                     awg_port="$(secrets_get '.amneziawg.port')"
+                     backup_create "pre-rotate-amneziawg" >/dev/null || return 1
+                     secrets_ensure_amneziawg "$awg_port" --rotate || return 1
+@@ -341,7 +351,9 @@
+                 ui_pause
+                 ;;
+             6)
+-                if ui_confirm "Ротировать секрет TeleMT, путь Web Proxy и внутренний SOCKS5 Xray?" "N"; then
++                if ! protocols_is_enabled telemt; then
++                    log_warning "maintenance" "Протокол TeleMT не установлен на этом сервере."
++                elif ui_confirm "Ротировать секрет TeleMT, путь Web Proxy и внутренний SOCKS5 Xray?" "N"; then
+                     backup_create "pre-rotate-telemt" >/dev/null || return 1
+                     secrets_ensure_telemt --rotate || return 1
+                     secrets_ensure_xray_socks --rotate || return 1
+@@ -351,23 +363,25 @@
+                 ui_pause
+                 ;;
+             7)
+-                if ui_confirm "Выполнить ПОЛНУЮ ротацию ключей всех 5 протоколов и токена подписок портала?" "N"; then
++                if ui_confirm "Выполнить ПОЛНУЮ ротацию ключей всех установленных протоколов и токена подписок портала?" "N"; then
+                     local cur_u cur_p
+                     cur_u="$(secrets_get '.portal.user')"
+                     cur_p="$(secrets_get '.portal.password')"
+-                    awg_port="$(secrets_get '.amneziawg.port')"
+                     backup_create "pre-rotate-all" >/dev/null || return 1
+-                    secrets_ensure_naive --rotate || return 1
++                    protocols_is_enabled naive && { secrets_ensure_naive --rotate || return 1; }
+                     secrets_ensure_xhttp_path --rotate || return 1
+                     secrets_ensure_xray_xhttp "$xray_bin" --rotate || return 1
+                     secrets_ensure_hysteria --rotate || return 1
+                     secrets_ensure_xray_socks --rotate || return 1
+-                    secrets_ensure_amneziawg "$awg_port" --rotate || return 1
+-                    _portal_sanitize_awg_i1
+-                    secrets_ensure_telemt --rotate || return 1
++                    if protocols_is_enabled amneziawg; then
++                        awg_port="$(secrets_get '.amneziawg.port')"
++                        secrets_ensure_amneziawg "$awg_port" --rotate || return 1
++                        _portal_sanitize_awg_i1
++                    fi
++                    protocols_is_enabled telemt && { secrets_ensure_telemt --rotate || return 1; }
+                     secrets_ensure_portal "$cur_u" "$cur_p" --rotate || return 1
+                     _maint_apply_rotated_stack 1 1 1 1 && \
+-                        log_success "maintenance" "Полная ротация всех 5 протоколов и токена портала завершена (логин/пароль портала сохранены)."
++                        log_success "maintenance" "Полная ротация установленных протоколов и токена портала завершена (логин/пароль портала сохранены)."
+                 fi
+                 ui_pause
+                 ;;
+@@ -481,11 +495,18 @@
+         case "$u_choice" in
+             1) _maint_update_geodata; ui_pause ;;
+             2) ui_confirm "Обновить бинарник Xray-core?" "Y" && _maint_update_xray; ui_pause ;;
+-            3) ui_confirm "Обновить TeleMT и пересобрать tproxy-server?" "Y" && _maint_update_telemt; ui_pause ;;
++            3)
++                if ! protocols_is_enabled telemt; then
++                    log_warning "maintenance" "TeleMT не установлен на этом сервере."
++                else
++                    ui_confirm "Обновить TeleMT и пересобрать tproxy-server?" "Y" && _maint_update_telemt
++                fi
++                ui_pause
++                ;;
+             4) ui_confirm "Пересобрать Caddy + NaiveProxy (занимает 2-4 минуты)?" "N" && _maint_update_caddy; ui_pause ;;
+             5)
+-                if ui_confirm "Выполнить последовательное обновление geo-баз, Xray, TeleMT/tproxy и Caddy?" "N"; then
+-                    _maint_update_geodata && _maint_update_xray && _maint_update_telemt && _maint_update_caddy
++                if ui_confirm "Выполнить последовательное обновление всех установленных компонентов?" "N"; then
++                    _maint_update_geodata && _maint_update_xray && { ! protocols_is_enabled telemt || _maint_update_telemt; } && _maint_update_caddy
+                 fi
+                 ui_pause
+                 ;;
+@@ -587,9 +608,21 @@
+     ui_line
+     printf '  VLESS XHTTP домен:  %s (443/TCP, mode=stream-up, без flow)\n' "$xhttp_d"
+     printf '  Hysteria 2 домен:   %s (443/UDP, Salamander)\n' "$hy2_d"
+-    printf '  NaiveProxy домен:   %s (443/TCP, forwardproxy)\n' "$naive_d"
+-    printf '  TeleMT Web домен:   %s (443/TCP)\n' "$telemt_d"
+-    printf '  AmneziaWG 3.1 порт: %s/UDP (MTU 1280)\n' "${awg_port:--}"
++    if protocols_is_enabled naive; then
++        printf '  NaiveProxy домен:   %s (443/TCP, forwardproxy)\n' "$naive_d"
++    else
++        printf '  NaiveProxy:         [отключён]\n'
++    fi
++    if protocols_is_enabled telemt; then
++        printf '  TeleMT Web домен:   %s (443/TCP)\n' "$telemt_d"
++    else
++        printf '  TeleMT Web Proxy:   [отключён]\n'
++    fi
++    if protocols_is_enabled amneziawg; then
++        printf '  AmneziaWG 3.1 порт: %s/UDP (MTU 1280)\n' "${awg_port:--}"
++    else
++        printf '  AmneziaWG 3.1:      [отключён]\n'
++    fi
+     ui_line
+     if [[ -n "$sub_tok" && "$portal_d" != "-" ]]; then
+         printf '  HAPP JSON URL:      https://%s/sub/happ/%s\n' "$portal_d" "$sub_tok"
+--- a/modules/reinstall.sh
++++ b/modules/reinstall.sh
+@@ -44,8 +44,10 @@
+     log_info "reinstall" "Запуск принудительного обновления/пересборки всех бинарников..."
+     caddy_build_binary 1 || return 1
+     xray_install_binary 1 || return 1
+-    telemt_install_binary 1 || return 1
+-    tproxy_build_binary 1 || return 1
++    if protocols_is_enabled telemt; then
++        telemt_install_binary 1 || return 1
++        tproxy_build_binary 1 || return 1
++    fi
+     log_success "reinstall" "Все бинарники (Caddy, Xray, TeleMT, tproxy-server) пересобраны/обновлены."
+ }
+ 
+@@ -63,13 +65,21 @@
+         _reinstall_offer_rollback "$bak_id" "Xray (VLESS XHTTP + Hysteria 2)"
+         return 1
+     fi
+-    if ! amneziawg_install_and_configure; then
+-        _reinstall_offer_rollback "$bak_id" "AmneziaWG 3.1"
+-        return 1
++    if protocols_is_enabled amneziawg; then
++        if ! amneziawg_install_and_configure; then
++            _reinstall_offer_rollback "$bak_id" "AmneziaWG 3.1"
++            return 1
++        fi
++    else
++        state_update_jq '.proxy.components.amneziawg = "disabled"'
+     fi
+-    if ! telemt_install_and_configure; then
+-        _reinstall_offer_rollback "$bak_id" "TeleMT + tproxy-server"
+-        return 1
++    if protocols_is_enabled telemt; then
++        if ! telemt_install_and_configure; then
++            _reinstall_offer_rollback "$bak_id" "TeleMT + tproxy-server"
++            return 1
++        fi
++    else
++        state_update_jq '.proxy.components.telemt = "disabled" | .proxy.components.tproxy_server = "disabled"'
+     fi
+     if ! decoys_install_and_configure "$force_theme"; then
+         _reinstall_offer_rollback "$bak_id" "Единое оформление сайтов (Decoys)"
+@@ -255,10 +265,13 @@
+         fi
+     fi
+ 
++    protocols_select_interactive
+     if ! domains_configure_interactive; then
++        OMEGA_SEL_PROTO_SET=0
+         _reinstall_offer_rollback "$bak_id" "Настройка доменов"
+         return 1
+     fi
++    OMEGA_SEL_PROTO_SET=0
+     if ! acme_configure_interactive; then
+         _reinstall_offer_rollback "$bak_id" "Настройка ACME TLS"
+         return 1
+@@ -297,8 +310,8 @@
+                             continue
+                         fi
+                     fi
+-                    if caddy_install_and_configure && telemt_install_and_configure && portal_install_and_configure; then
+-                        log_success "reinstall" "Caddy + NaiveProxy переустановлен; маршруты TeleMT и портала синхронизированы."
++                    if caddy_install_and_configure && { ! protocols_is_enabled telemt || telemt_install_and_configure; } && portal_install_and_configure; then
++                        log_success "reinstall" "Caddy переустановлен; маршруты активных сервисов и портала синхронизированы."
+                     else
+                         _reinstall_offer_rollback "$bak_id" "Caddy + синхронизация маршрутов"
+                     fi
+@@ -324,7 +337,9 @@
+                 ui_pause
+                 ;;
+             3)
+-                if ui_confirm "Переустановить AmneziaWG 3.1?" "Y"; then
++                if ! protocols_is_enabled amneziawg; then
++                    log_warning "reinstall" "AmneziaWG 3.1 не установлен на этом сервере."
++                elif ui_confirm "Переустановить AmneziaWG 3.1?" "Y"; then
+                     bak_id="$(backup_create "pre-reinstall-amneziawg")" || { ui_pause; continue; }
+                     if amneziawg_install_and_configure && portal_install_and_configure; then
+                         log_success "reinstall" "AmneziaWG 3.1 переустановлен и синхронизирован с порталом."
+@@ -335,7 +350,9 @@
+                 ui_pause
+                 ;;
+             4)
+-                if ui_confirm "Переустановить TeleMT + tproxy-server?" "Y"; then
++                if ! protocols_is_enabled telemt; then
++                    log_warning "reinstall" "TeleMT не установлен на этом сервере."
++                elif ui_confirm "Переустановить TeleMT + tproxy-server?" "Y"; then
+                     bak_id="$(backup_create "pre-reinstall-telemt")" || { ui_pause; continue; }
+                     if ui_confirm "Перезагрузить TeleMT и пересобрать tproxy-server?" "N"; then
+                         if ! telemt_install_binary 1 || ! tproxy_build_binary 1; then
+--- a/modules/migrate.sh
++++ b/modules/migrate.sh
+@@ -210,14 +210,18 @@
+         return 1
+     fi
+ 
+-    if ! amneziawg_install_and_configure; then
+-        _migrate_offer_rollback "$bak_id" "AmneziaWG 3.1 (NAT/MSS)"
+-        return 1
++    if protocols_is_enabled amneziawg; then
++        if ! amneziawg_install_and_configure; then
++            _migrate_offer_rollback "$bak_id" "AmneziaWG 3.1 (NAT/MSS)"
++            return 1
++        fi
+     fi
+ 
+-    if ! _migrate_wait_telemt_ready; then
+-        _migrate_offer_rollback "$bak_id" "Перезапуск TeleMT и tproxy-server"
+-        return 1
++    if protocols_is_enabled telemt; then
++        if ! _migrate_wait_telemt_ready; then
++            _migrate_offer_rollback "$bak_id" "Перезапуск TeleMT и tproxy-server"
++            return 1
++        fi
+     fi
+ 
+     if ! portal_install_and_configure; then
+@@ -271,9 +275,11 @@
+         _migrate_offer_rollback "$bak_id" "Xray (сертификаты и Hysteria 2 SNI)"
+         return 1
+     fi
+-    if ! telemt_install_and_configure; then
+-        _migrate_offer_rollback "$bak_id" "TeleMT (tls_domain) и tproxy-server"
+-        return 1
++    if protocols_is_enabled telemt; then
++        if ! telemt_install_and_configure; then
++            _migrate_offer_rollback "$bak_id" "TeleMT (tls_domain) и tproxy-server"
++            return 1
++        fi
+     fi
+     if ! decoys_install_and_configure 1; then
+         _migrate_offer_rollback "$bak_id" "Публикация сайтов на новых доменах"
+@@ -356,13 +362,17 @@
+         _migrate_offer_rollback "$bak_id" "Xray (VLESS XHTTP + Hysteria 2)"
+         return 1
+     fi
+-    if ! amneziawg_install_and_configure; then
+-        _migrate_offer_rollback "$bak_id" "AmneziaWG 3.1 (NAT/MSS)"
+-        return 1
++    if protocols_is_enabled amneziawg; then
++        if ! amneziawg_install_and_configure; then
++            _migrate_offer_rollback "$bak_id" "AmneziaWG 3.1 (NAT/MSS)"
++            return 1
++        fi
+     fi
+-    if ! telemt_install_and_configure; then
+-        _migrate_offer_rollback "$bak_id" "TeleMT + tproxy-server"
+-        return 1
++    if protocols_is_enabled telemt; then
++        if ! telemt_install_and_configure; then
++            _migrate_offer_rollback "$bak_id" "TeleMT + tproxy-server"
++            return 1
++        fi
+     fi
+     if ! decoys_install_and_configure 1; then
+         _migrate_offer_rollback "$bak_id" "Публикация сайтов на новых доменах"
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -176,29 +176,43 @@
+                 if [[ "$init_status" != "completed" ]]; then
+                     log_warning "main" "Пункт 2 недоступен: сначала завершите Пункт 1 (начальную настройку и проверку после перезагрузки)."
+                 else
+-                    ui_print_plan "Этап 7 — Единый дизайн Zensical + Портал авторизации и конфигураций" \
+-                        "Проверка RAM и настройка защищённого /swapfile 2 ГБ (если RAM < 2 ГБ)" \
+-                        "Создание контрольной шифрованной резервной копии (age + SHA-256)" \
+-                        "Проверка или настройка доменов, поддоменов и ACME TLS" \
+-                        "Сборка единого Caddy + klzgrad/forwardproxy@naive через xcaddy и официальный Go (SHA-256)" \
+-                        "Настройка Caddy + NaiveProxy (80/443 TCP; 443 UDP свободен)" \
+-                        "Установка Xray-core (SHA-256) + VLESS XHTTP (UDS + vlessenc) + Hysteria 2 (443/UDP + salamander) + BLOCK РФ + автообновление geo-баз" \
+-                        "Установка AmneziaWG 3.1 DKMS (PPA signed-by, MTU 1280, nftables NAT/MSS, kernel/postinst.d сторож)" \
+-                        "Установка TeleMT (SHA-256, SOCKS5 Xray) + tproxy-server (Go) и переключение Caddy на Telegram Web Proxy" \
+-                        "Генерация единого оформления Zensical (смена тематики, /policy.html, Unauthorized Access на поддоменах)" \
+-                        "Развёртывание портала авторизации (защита от брутфорса + Fail2ban) и панели конфигов/подписок (Unix-сокет)"
+-                    if ui_confirm "Приступить к выполнению Этапа 7?" "Y"; then
++                    protocols_select_interactive
++                    local plan_steps=(
++                        "Проверка RAM и настройка защищённого /swapfile 2 ГБ (если RAM < 2 ГБ)"
++                        "Создание контрольной шифрованной резервной копии (age + SHA-256)"
++                        "Настройка доменов (только для выбранных протоколов) и ACME TLS"
++                        "Сборка и настройка фронтенда Caddy (80/443 TCP; 443 UDP свободен)"
++                        "Установка Xray-core (VLESS XHTTP + vlessenc + Hysteria 2 + BLOCK РФ + автообновление geo-баз)"
++                    )
++                    protocols_is_enabled naive && plan_steps+=("Настройка NaiveProxy (HTTP/2 forwardproxy + probe_resistance)")
++                    protocols_is_enabled amneziawg && plan_steps+=("Установка AmneziaWG 3.1 DKMS (MTU 1280, nftables NAT/MSS, kernel watchdog)")
++                    protocols_is_enabled telemt && plan_steps+=("Установка TeleMT (SOCKS5 Xray) + tproxy-server (Telegram Web Proxy)")
++                    plan_steps+=(
++                        "Генерация единого оформления Zensical на активных доменах"
++                        "Развёртывание портала авторизации (Fail2ban) и панели конфигов/подписок"
++                    )
++                    ui_print_plan "Установка ${OMEGA_APP_NAME} v${OMEGA_VERSION}" "${plan_steps[@]}"
++                    if ui_confirm "Приступить к установке выбранных компонентов?" "Y"; then
+                         resources_check_and_prepare_swap
+                         backup_create "pre-install-foundation" >/dev/null
+-                        local reuse_net=0 existing_dom="" existing_acme=""
++                        local reuse_net=0 existing_dom="" existing_acme="" missing_sub=0
+                         if [[ -f "$OMEGA_CONFIG_FILE" ]]; then
+                             existing_dom="$(jq -r '.domains.base // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)"
+                             existing_acme="$(jq -r '.acme.mode // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)"
++                            if protocols_is_enabled naive && [[ -z "$(jq -r '.domains.roles.naive // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)" ]]; then
++                                missing_sub=1
++                            fi
++                            if protocols_is_enabled telemt && [[ -z "$(jq -r '.domains.roles.telemt // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)" ]]; then
++                                missing_sub=1
++                            fi
+                         fi
+-                        if [[ -n "$existing_dom" && -n "$existing_acme" ]]; then
++                        if [[ -n "$existing_dom" && -n "$existing_acme" && "$missing_sub" -eq 0 ]]; then
+                             if ui_confirm "Использовать уже настроенные домены (${existing_dom}) и ACME (${existing_acme})?" "Y"; then
+                                 reuse_net=1
++                                protocols_save_to_config
+                             fi
++                        elif [[ -n "$existing_dom" && "$missing_sub" -eq 1 ]]; then
++                            log_info "main" "Для выбранных протоколов требуются дополнительные поддомены — запускаем настройку доменов."
+                         fi
+                         if [[ "$reuse_net" -eq 0 ]]; then
+                             domains_configure_interactive
+@@ -206,13 +220,24 @@
+                         fi
+                         caddy_install_and_configure
+                         xray_install_and_configure
+-                        amneziawg_install_and_configure
+-                        telemt_install_and_configure
++                        if protocols_is_enabled amneziawg; then
++                            amneziawg_install_and_configure
++                        else
++                            state_update_jq '.proxy.components.amneziawg = "disabled"'
++                            log_info "main" "AmneziaWG 3.1 пропущен по выбору пользователя."
++                        fi
++                        if protocols_is_enabled telemt; then
++                            telemt_install_and_configure
++                        else
++                            state_update_jq '.proxy.components.telemt = "disabled" | .proxy.components.tproxy_server = "disabled"'
++                            log_info "main" "TeleMT и tproxy-server пропущены по выбору пользователя."
++                        fi
+                         decoys_install_and_configure
+                         portal_install_and_configure
+                         state_update_jq '.proxy.installed = true | .proxy.status = "installed"'
+-                        log_success "main" "Полная установка прокси-инфраструктуры, сайтов и портала конфигов (Этапы 5.1–7) успешно завершена."
++                        log_success "main" "Установка выбранных компонентов ${OMEGA_APP_NAME} успешно завершена."
+                     fi
++                    OMEGA_SEL_PROTO_SET=0
+                 fi
+                 ui_pause
+                 ;;

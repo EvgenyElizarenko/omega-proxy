@@ -1,0 +1,51 @@
+--- a/modules/caddy.sh
++++ b/modules/caddy.sh
+@@ -238,5 +238,6 @@
+         X-Frame-Options "DENY"
+         Referrer-Policy "no-referrer"
+         -Server
++        -Via
+     }
+ }
+--- a/modules/amneziawg.sh
++++ b/modules/amneziawg.sh
+@@ -189,6 +189,14 @@
+ _awg_configure_firewall() {
+     local awg_port="$1"
+-    local wan_if="$OMEGA_PRIMARY_IFACE"
++    local wan_if="${OMEGA_PRIMARY_IFACE:-}"
+     local stage_dir="$2"
++
++    if [[ -z "$wan_if" ]]; then
++        wan_if="$(ip -4 route show default 2>/dev/null | awk '/default/ {print $5; exit}')"
++    fi
++    if [[ -z "$wan_if" ]]; then
++        log_error "amneziawg" "Не удалось определить внешний сетевой интерфейс (WAN) для nftables."
++        return 1
++    fi
+ 
+     mkdir -p "$OMEGA_NFT_DIR" "${OMEGA_NFT_DIR}/forward" "${OMEGA_NFT_DIR}/tables"
+@@ -230,20 +238,21 @@
+     if ! grep -Fq 'include "/etc/nftables.d/forward/*.nft"' "$st_nft"; then
+         awk '
+             /chain forward[[:space:]]*\{/ { in_fwd=1 }
+-            { print }
+-            in_fwd && /meta nfproto ipv6 drop/ {
++            in_fwd && /^[[:space:]]*\}/ {
+                 print "        include \"/etc/nftables.d/forward/*.nft\""
+                 in_fwd=0
+             }
++            { print }
+         ' "$st_nft" > "${st_nft}.tmp"
+         mv -f "${st_nft}.tmp" "$st_nft"
+     fi
+ 
+     if ! grep -Fq 'include "/etc/nftables.d/tables/*.nft"' "$st_nft"; then
+         printf '\ninclude "/etc/nftables.d/tables/*.nft"\n' >> "$st_nft"
+     fi
+ 
+     if ! nft -c -f "$st_nft"; then
+         log_error "amneziawg" "Проверка синтаксиса nftables (nft -c -f) провалена!"
++        rm -f "${OMEGA_NFT_DIR}/30-amneziawg.nft" "${OMEGA_NFT_DIR}/forward/30-amneziawg.nft" "${OMEGA_NFT_DIR}/tables/30-amneziawg-nat.nft"
+         return 1
+     fi

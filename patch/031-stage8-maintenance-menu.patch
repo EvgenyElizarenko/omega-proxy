@@ -1,0 +1,54 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,7 +3,7 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="0.7.2-stage7"
++readonly OMEGA_VERSION="0.8.0-stage8"
+ readonly OMEGA_SCHEMA_VERSION=1
+ 
+ readonly OMEGA_ETC_DIR="/etc/omega-proxy"
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -30,6 +30,7 @@
+     "modules/telemt.sh" \
+     "modules/decoys.sh" \
+     "modules/portal.sh" \
++    "modules/maintenance.sh" \
+     "modules/init_server.sh"; do
+     if [[ ! -r "${OMEGA_ROOT}/${_req}" ]]; then
+         printf '[ERROR] Отсутствует обязательный модуль: %s/%s\n' "$OMEGA_ROOT" "$_req" >&2
+@@ -73,6 +74,8 @@
+ source "${OMEGA_ROOT}/modules/decoys.sh"
+ # shellcheck source=modules/portal.sh
+ source "${OMEGA_ROOT}/modules/portal.sh"
++# shellcheck source=modules/maintenance.sh
++source "${OMEGA_ROOT}/modules/maintenance.sh"
+ # shellcheck source=modules/init_server.sh
+ source "${OMEGA_ROOT}/modules/init_server.sh"
+ 
+@@ -134,7 +137,7 @@
+     ui_line
+     printf '  1. Начальная настройка сервера                                %b\n' "$st_init"
+     printf '  2. Установка Omega_Proxy                                      %b\n' "$st_install"
+-    printf '  3. Обновление установленных компонентов                       %b\n' "$st_ops"
++    printf '  3. Обслуживание и обновление компонентов                      %b\n' "$st_ops"
+     printf '  4. Переустановка Omega_Proxy                                  %b\n' "$st_ops"
+     printf '  5. Смена IP-адреса сервера и/или домена без переустановки     %b\n' "$st_ops"
+     printf '  6. Выход\n'
+@@ -209,11 +212,11 @@
+                 ;;
+             3)
+                 if [[ "$proxy_installed" != "true" ]]; then
+-                    log_warning "main" "Нельзя выполнить обновление: Omega_Proxy ещё не установлен."
++                    log_warning "main" "Нельзя открыть обслуживание: Omega_Proxy ещё не установлен."
++                    ui_pause
+                 else
+-                    log_info "main" "Пункт 3 (Обновление компонентов) будет подключён на Этапе 8."
++                    maintenance_menu_run
+                 fi
+-                ui_pause
+                 ;;
+             4)
+                 if [[ "$proxy_installed" != "true" ]]; then

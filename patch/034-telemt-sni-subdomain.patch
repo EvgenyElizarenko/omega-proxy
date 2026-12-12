@@ -1,0 +1,14 @@
+--- a/modules/telemt.sh
++++ b/modules/telemt.sh
+@@ -297,6 +297,11 @@
+ [[server.listeners]]
+ ip = "127.0.0.1"
+ 
++[censorship]
++tls_domain = "${telemt_d}"
++mask = false
++tls_emulation = false
++
+ [access.users]
+ default = "${t_secret}"
+ 

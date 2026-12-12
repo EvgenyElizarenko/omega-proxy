@@ -1,0 +1,188 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,7 +3,7 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="0.5.1-stage5.1"
++readonly OMEGA_VERSION="0.5.2-stage5.2"
+ readonly OMEGA_SCHEMA_VERSION=1
+ 
+ readonly OMEGA_ETC_DIR="/etc/omega-proxy"
+@@ -11,12 +11,16 @@
+ readonly OMEGA_KEYS_DIR="${OMEGA_ETC_DIR}/keys"
+ readonly OMEGA_PORTAL_DIR="${OMEGA_ETC_DIR}/portal"
+ readonly OMEGA_CONFIG_FILE="${OMEGA_ETC_DIR}/config.json"
++readonly OMEGA_SECRETS_FILE="${OMEGA_SECRETS_DIR}/secrets.json"
+ readonly OMEGA_BACKUP_KEY_FILE="${OMEGA_KEYS_DIR}/backup.age.key"
+ readonly OMEGA_BACKUP_PUB_FILE="${OMEGA_KEYS_DIR}/backup.age.pub"
+ readonly OMEGA_DNS_ENV_FILE="${OMEGA_SECRETS_DIR}/dns-api.env"
+ readonly OMEGA_ACME_DIR="${OMEGA_ETC_DIR}/acme"
+ readonly OMEGA_CADDY_CERT_DIR="${OMEGA_ETC_DIR}/certs/caddy"
+ readonly OMEGA_XRAY_CERT_DIR="/var/lib/xray/cert"
++readonly OMEGA_CADDY_BIN="/usr/local/bin/caddy"
++readonly OMEGA_CADDY_ETC_DIR="/etc/caddy"
++readonly OMEGA_CADDY_CONF_DIR="/etc/caddy/conf.d"
+ readonly OMEGA_LEGO_BIN="/usr/local/bin/lego"
+ readonly OMEGA_ACME_RENEW_SCRIPT="/usr/local/libexec/omega-acme-renew.sh"
+ 
+--- a/core/secrets.sh
++++ b/core/secrets.sh
+@@ -34,3 +34,82 @@
+     fi
+     rm -f "$target"
+ }
++
++# Инициализация централизованного защищённого хранилища секретов (0600 root:root)
++secrets_init_vault() {
++    secrets_init_storage
++    if [[ -f "$OMEGA_SECRETS_FILE" ]] && jq empty "$OMEGA_SECRETS_FILE" >/dev/null 2>&1; then
++        chown root:root "$OMEGA_SECRETS_FILE"
++        chmod 0600 "$OMEGA_SECRETS_FILE"
++        return 0
++    fi
++
++    local tmp now
++    now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
++    tmp="$(mktemp "${OMEGA_SECRETS_DIR}/.secrets.XXXXXX")"
++    chmod 0600 "$tmp"
++    chown root:root "$tmp"
++
++    jq -n --arg now "$now" '{schema_version: 1, created_at: $now, updated_at: $now}' > "$tmp"
++    jq empty "$tmp"
++    mv -f "$tmp" "$OMEGA_SECRETS_FILE"
++    chmod 0600 "$OMEGA_SECRETS_FILE"
++    chown root:root "$OMEGA_SECRETS_FILE"
++}
++
++secrets_get() {
++    local jq_expr="$1"
++    [[ -r "$OMEGA_SECRETS_FILE" ]] || return 0
++    jq -r "${jq_expr} // empty" "$OMEGA_SECRETS_FILE" 2>/dev/null || true
++}
++
++secrets_update_jq() {
++    local jq_filter="$1"
++    shift
++    secrets_init_vault
++
++    local tmp now
++    now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
++    tmp="$(mktemp "${OMEGA_SECRETS_DIR}/.secrets.XXXXXX")"
++    chmod 0600 "$tmp"
++    chown root:root "$tmp"
++
++    if ! jq --arg now "$now" "$@" "(${jq_filter}) | .updated_at = \$now" "$OMEGA_SECRETS_FILE" > "$tmp"; then
++        secrets_secure_delete "$tmp"
++        return 1
++    fi
++    if ! jq empty "$tmp" >/dev/null 2>&1; then
++        secrets_secure_delete "$tmp"
++        return 1
++    fi
++    mv -f "$tmp" "$OMEGA_SECRETS_FILE"
++    chmod 0600 "$OMEGA_SECRETS_FILE"
++    chown root:root "$OMEGA_SECRETS_FILE"
++}
++
++# Гарантирует наличие секретов NaiveProxy (не перезаписывает существующие без флага --rotate)
++# shellcheck disable=SC2120
++secrets_ensure_naive() {
++    local rotate="${1:-}"
++    secrets_init_vault
++    if [[ "$rotate" != "--rotate" && -n "$(secrets_get '.naive.user')" && -n "$(secrets_get '.naive.pass')" ]]; then
++        return 0
++    fi
++    local n_user n_pass n_name
++    n_user="$(secrets_gen_alnum 16)"
++    n_pass="$(secrets_gen_alnum 32)"
++    n_name="$(secrets_gen_alnum 25)"
++    secrets_update_jq '.naive = {user: $u, pass: $p, config_name: $n}' \
++        --arg u "$n_user" --arg p "$n_pass" --arg n "$n_name"
++}
++
++# Гарантирует наличие 25-символьного CSPRNG-пути XHTTP (не перезаписывает без --rotate)
++# shellcheck disable=SC2120
++secrets_ensure_xhttp_path() {
++    local rotate="${1:-}"
++    secrets_init_vault
++    if [[ "$rotate" != "--rotate" && -n "$(secrets_get '.xhttp.path')" ]]; then
++        return 0
++    fi
++    local x_path
++    x_path="$(secrets_gen_alnum 25)"
++    secrets_update_jq '.xhttp = ((.xhttp // {}) + {path: $p})' --arg p "$x_path"
++}
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -24,6 +24,7 @@
+     "core/resources.sh" \
+     "core/domains.sh" \
+     "core/acme.sh" \
++    "modules/caddy.sh" \
+     "modules/init_server.sh"; do
+     if [[ ! -r "${OMEGA_ROOT}/${_req}" ]]; then
+         printf '[ERROR] Отсутствует обязательный модуль: %s/%s\n' "$OMEGA_ROOT" "$_req" >&2
+@@ -55,6 +56,8 @@
+ source "${OMEGA_ROOT}/core/domains.sh"
+ # shellcheck source=core/acme.sh
+ source "${OMEGA_ROOT}/core/acme.sh"
++# shellcheck source=modules/caddy.sh
++source "${OMEGA_ROOT}/modules/caddy.sh"
+ # shellcheck source=modules/init_server.sh
+ source "${OMEGA_ROOT}/modules/init_server.sh"
+ 
+@@ -63,6 +66,7 @@
+     if [[ "$rc" -ne 0 && "${TX_ACTIVE:-0}" -eq 1 ]]; then
+         tx_rollback "Аварийное завершение процесса (код ${rc})" 2>/dev/null || true
+     fi
++    _caddy_cleanup_build 2>/dev/null || true
+     _init_cleanup_temp 2>/dev/null || true
+     lock_release 2>/dev/null || true
+     if [[ "$rc" -ne 0 ]]; then
+@@ -87,7 +91,7 @@
+     esac
+ 
+     if [[ "$init_status" == "completed" ]]; then
+-        st_install="${UI_CYAN}[доступно — Этап 5.1: фундамент]${UI_RESET}"
++        st_install="${UI_CYAN}[доступно — Этап 5.2: фундамент + Caddy/NaiveProxy]${UI_RESET}"
+     else
+         st_install="${UI_DIM}[заблокировано до завершения Пункта 1]${UI_RESET}"
+     fi
+@@ -138,16 +142,30 @@
+                 if [[ "$init_status" != "completed" ]]; then
+                     log_warning "main" "Пункт 2 недоступен: сначала завершите Пункт 1 (начальную настройку и проверку после перезагрузки)."
+                 else
+-                    ui_print_plan "Этап 5.1 — Подготовка фундамента Пункта 2" \
++                    ui_print_plan "Этап 5.2 — Фундамент + Установка Caddy и NaiveProxy" \
+                         "Проверка RAM и настройка защищённого /swapfile 2 ГБ (если RAM < 2 ГБ)" \
+                         "Создание контрольной шифрованной резервной копии (age + SHA-256)" \
+-                        "Настройка доменов и 5 нейтральных поддоменов (авто или вручную) + проверка DNS A/AAAA" \
+-                        "Настройка ACME TLS (DNS-01 wildcard через lego по умолчанию или HTTP-01)"
+-                    if ui_confirm "Запустить подготовку фундамента Пункта 2?" "Y"; then
++                        "Проверка или настройка доменов, поддоменов и ACME TLS" \
++                        "Сборка единого Caddy + klzgrad/forwardproxy@naive через xcaddy и официальный Go (SHA-256)" \
++                        "Генерация секретов NaiveProxy, модульного Caddyfile (protocols h1 h2), открытие 80/443 TCP и запуск caddy.service"
++                    if ui_confirm "Приступить к установке Этапа 5.2?" "Y"; then
+                         resources_check_and_prepare_swap
+                         backup_create "pre-install-foundation" >/dev/null
+-                        domains_configure_interactive
+-                        acme_configure_interactive
++                        local reuse_net=0 existing_dom="" existing_acme=""
++                        if [[ -f "$OMEGA_CONFIG_FILE" ]]; then
++                            existing_dom="$(jq -r '.domains.base // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)"
++                            existing_acme="$(jq -r '.acme.mode // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)"
++                        fi
++                        if [[ -n "$existing_dom" && -n "$existing_acme" ]]; then
++                            if ui_confirm "Использовать уже настроенные домены (${existing_dom}) и ACME (${existing_acme})?" "Y"; then
++                                reuse_net=1
++                            fi
++                        fi
++                        if [[ "$reuse_net" -eq 0 ]]; then
++                            domains_configure_interactive
++                            acme_configure_interactive
++                        fi
++                        caddy_install_and_configure
+                     fi
+                 fi
+                 ui_pause

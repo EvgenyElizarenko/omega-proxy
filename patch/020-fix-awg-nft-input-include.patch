@@ -1,0 +1,28 @@
+--- a/modules/amneziawg.sh
++++ b/modules/amneziawg.sh
+@@ -234,4 +234,25 @@
+     local st_nft="${stage_dir}/nftables.conf"
+     cp -a "$OMEGA_NFT_CONF" "$st_nft"
+ 
++    if ! grep -Fq 'include "/etc/nftables.d/*.nft"' "$st_nft" \
++        && ! grep -Fq 'include "/etc/nftables.d/30-amneziawg.nft"' "$st_nft"; then
++        awk '
++            /chain input[[:space:]]*\{/ { in_in=1 }
++            in_in && /include "\/etc\/nftables\.d\/20-proxy\.nft"/ {
++                print
++                print "        include \"/etc/nftables.d/30-amneziawg.nft\""
++                in_in=0
++                inserted=1
++                next
++            }
++            in_in && /^[[:space:]]*\}/ && !inserted {
++                print "        include \"/etc/nftables.d/30-amneziawg.nft\""
++                in_in=0
++                inserted=1
++            }
++            { print }
++        ' "$st_nft" > "${st_nft}.tmp"
++        mv -f "${st_nft}.tmp" "$st_nft"
++    fi
++
+     if ! grep -Fq 'include "/etc/nftables.d/forward/*.nft"' "$st_nft"; then

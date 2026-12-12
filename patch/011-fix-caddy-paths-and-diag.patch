@@ -1,0 +1,88 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -16,7 +16,7 @@
+ readonly OMEGA_BACKUP_PUB_FILE="${OMEGA_KEYS_DIR}/backup.age.pub"
+ readonly OMEGA_DNS_ENV_FILE="${OMEGA_SECRETS_DIR}/dns-api.env"
+ readonly OMEGA_ACME_DIR="${OMEGA_ETC_DIR}/acme"
+-readonly OMEGA_CADDY_CERT_DIR="${OMEGA_ETC_DIR}/certs/caddy"
++readonly OMEGA_CADDY_CERT_DIR="/etc/caddy/certs"
+ readonly OMEGA_XRAY_CERT_DIR="/var/lib/xray/cert"
+ readonly OMEGA_CADDY_BIN="/usr/local/bin/caddy"
+ readonly OMEGA_CADDY_ETC_DIR="/etc/caddy"
+@@ -27,5 +27,5 @@
+ readonly OMEGA_STATE_DIR="/var/lib/omega-proxy"
+ readonly OMEGA_STATE_FILE="${OMEGA_STATE_DIR}/state.json"
+ readonly OMEGA_BACKUP_DIR="${OMEGA_STATE_DIR}/backups"
+-readonly OMEGA_WWW_DIR="${OMEGA_STATE_DIR}/www"
++readonly OMEGA_WWW_DIR="/var/www/omega-proxy"
+ 
+--- a/core/state.sh
++++ b/core/state.sh
+@@ -8,7 +8,8 @@
+ 
+     chmod 0750 "$OMEGA_ETC_DIR" "$OMEGA_STATE_DIR"
+     chmod 0700 "$OMEGA_SECRETS_DIR" "$OMEGA_KEYS_DIR" "$OMEGA_BACKUP_DIR"
+-    chmod 0755 "$OMEGA_WWW_DIR"
++    chmod 0755 /var/www "$OMEGA_WWW_DIR"
++    chown root:root /var/www
+ 
+     chown root:root "$OMEGA_ETC_DIR" "$OMEGA_SECRETS_DIR" "$OMEGA_KEYS_DIR" \
+                     "$OMEGA_STATE_DIR" "$OMEGA_BACKUP_DIR" "$OMEGA_WWW_DIR"
+--- a/core/transaction.sh
++++ b/core/transaction.sh
+@@ -96,5 +96,6 @@
+         sleep 1
+     done
+     log_error "tx" "Служба '${svc}.service' не перешла в состояние active."
++    journalctl -u "${svc}.service" -n 20 --no-pager 2>/dev/null | sed 's/^/  /' >&2 || true
+     return 1
+ }
+--- a/modules/caddy.sh
++++ b/modules/caddy.sh
+@@ -19,19 +19,28 @@
+-    mkdir -p "$OMEGA_CADDY_ETC_DIR" "$OMEGA_CADDY_CONF_DIR" \
+-             /var/lib/caddy /var/log/caddy "$OMEGA_WWW_DIR"
++    mkdir -p "$OMEGA_CADDY_ETC_DIR" "$OMEGA_CADDY_CONF_DIR" "$OMEGA_CADDY_CERT_DIR" \
++             /var/lib/caddy /var/log/caddy /var/www "$OMEGA_WWW_DIR"
+ 
+-    chown root:caddy "$OMEGA_CADDY_ETC_DIR" "$OMEGA_CADDY_CONF_DIR"
+-    chmod 0750 "$OMEGA_CADDY_ETC_DIR" "$OMEGA_CADDY_CONF_DIR"
++    chown root:caddy "$OMEGA_CADDY_ETC_DIR" "$OMEGA_CADDY_CONF_DIR" "$OMEGA_CADDY_CERT_DIR"
++    chmod 0750 "$OMEGA_CADDY_ETC_DIR" "$OMEGA_CADDY_CONF_DIR" "$OMEGA_CADDY_CERT_DIR"
++    chown root:root /var/www "$OMEGA_WWW_DIR"
++    chmod 0755 /var/www "$OMEGA_WWW_DIR"
+ 
+     chown -R caddy:caddy /var/lib/caddy /var/log/caddy
+     chmod 0750 /var/lib/caddy /var/log/caddy
+ 
+-    # Если сертификаты от lego уже развёрнуты на Этапе 5.1 — выдаём группе caddy права чтения
+-    if [[ -d "$OMEGA_CADDY_CERT_DIR" ]]; then
+-        chown root:caddy "$OMEGA_CADDY_CERT_DIR"
+-        chmod 0750 "$OMEGA_CADDY_CERT_DIR"
+-        if [[ -f "${OMEGA_CADDY_CERT_DIR}/fullchain.pem" ]]; then
+-            chown root:caddy "${OMEGA_CADDY_CERT_DIR}/fullchain.pem" "${OMEGA_CADDY_CERT_DIR}/privkey.pem"
+-            chmod 0640 "${OMEGA_CADDY_CERT_DIR}/fullchain.pem" "${OMEGA_CADDY_CERT_DIR}/privkey.pem"
++    # Разворачиваем/обновляем изолированные сертификаты в /etc/caddy/certs для режима dns01
++    if [[ -f "$OMEGA_CONFIG_FILE" && "$(jq -r '.acme.mode // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null)" == "dns01" ]]; then
++        local base_dom
++        base_dom="$(jq -r '.domains.base // empty' "$OMEGA_CONFIG_FILE" 2>/dev/null || true)"
++        if [[ -n "$base_dom" && ! -s "${OMEGA_CADDY_CERT_DIR}/fullchain.pem" ]]; then
++            acme_deploy_wildcard_certs "$base_dom" || true
++        fi
++        if [[ -f "$OMEGA_ACME_RENEW_SCRIPT" ]] && grep -Fq '/etc/omega-proxy/certs/caddy' "$OMEGA_ACME_RENEW_SCRIPT"; then
++            sed -i "s|/etc/omega-proxy/certs/caddy|${OMEGA_CADDY_CERT_DIR}|g" "$OMEGA_ACME_RENEW_SCRIPT"
+         fi
+     fi
++
++    if [[ -f "${OMEGA_CADDY_CERT_DIR}/fullchain.pem" ]]; then
++        chown root:caddy "${OMEGA_CADDY_CERT_DIR}/fullchain.pem" "${OMEGA_CADDY_CERT_DIR}/privkey.pem"
++        chmod 0640 "${OMEGA_CADDY_CERT_DIR}/fullchain.pem" "${OMEGA_CADDY_CERT_DIR}/privkey.pem"
++    fi
+ }
+@@ -361,5 +370,5 @@
+ ProtectKernelModules=true
+ ProtectControlGroups=true
+-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
++RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+ ReadWritePaths=/var/lib/caddy /var/log/caddy
+ ReadOnlyPaths=${OMEGA_CADDY_ETC_DIR} ${OMEGA_WWW_DIR} ${OMEGA_CADDY_CERT_DIR}

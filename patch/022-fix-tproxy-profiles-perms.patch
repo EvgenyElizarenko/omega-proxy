@@ -1,0 +1,7 @@
+--- a/modules/telemt.sh
++++ b/modules/telemt.sh
+@@ -440,3 +440,3 @@
+     install -m 0640 -o root -g telemt "${st_dir}/telemt.toml" "$OMEGA_TELEMT_CONF"
+-    install -m 0640 -o root -g tproxy "${st_dir}/tproxy-profiles.json" "$OMEGA_TPROXY_PROFILES"
++    install -m 0400 -o tproxy -g tproxy "${st_dir}/tproxy-profiles.json" "$OMEGA_TPROXY_PROFILES"
+     install -m 0640 -o root -g tproxy "${st_dir}/tproxy-config.json" "$OMEGA_TPROXY_CONF"
