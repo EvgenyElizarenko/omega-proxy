@@ -22,7 +22,7 @@ jobs:
 
       - name: Check LF line endings (no CRLF)
         run: |
-          if grep -rnI $'\r' omega-proxy.sh core/ modules/ patch/ SHA256SUMS; then
+          if grep -rnI $'\r' omega-proxy.sh core/ modules/ scripts/ patch/ SHA256SUMS RELEASE.txt; then
             echo "FAIL: обнаружены переводы строк CRLF (Windows)"
             exit 1
           fi
@@ -31,7 +31,7 @@ jobs:
       - name: Check Bash syntax (bash -n)
         run: |
           count=0
-          for f in omega-proxy.sh core/*.sh modules/*.sh; do
+          for f in omega-proxy.sh core/*.sh modules/*.sh scripts/*.sh; do
             bash -n "$f"
             count=$((count + 1))
           done
@@ -44,8 +44,12 @@ jobs:
             sudo apt-get install -y -qq shellcheck
           fi
           shellcheck --version
-          shellcheck -x -S warning omega-proxy.sh core/*.sh modules/*.sh
+          shellcheck -x -S warning omega-proxy.sh core/*.sh modules/*.sh scripts/*.sh
           echo "SHELLCHECK: PASS"
+
+      - name: Verify embedded loader manifest
+        run: |
+          bash scripts/sync-manifest.sh --check
 
       - name: Verify release checksums (SHA256SUMS)
         run: |

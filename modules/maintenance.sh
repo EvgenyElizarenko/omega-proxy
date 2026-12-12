@@ -261,9 +261,29 @@ _maint_rotate_portal_access() {
     fi
 }
 
+_maint_require_modules() {
+    declare -F omega_require_files >/dev/null 2>&1 || return 0
+    omega_require_files "$@"
+}
+
 # Вспомогательное пересоздание конфигов и синхронизация маршрутов Caddy + портала после ротации
 _maint_apply_rotated_stack() {
     local need_caddy="$1" need_xray="$2" need_awg="$3" need_telemt="$4"
+    local req_mods=("modules/portal.sh")
+
+    if [[ "$need_caddy" -eq 1 ]]; then
+        req_mods+=("modules/caddy.sh")
+    fi
+    if [[ "$need_xray" -eq 1 ]]; then
+        req_mods+=("modules/xray.sh")
+    fi
+    if [[ "$need_awg" -eq 1 ]] && protocols_is_enabled amneziawg; then
+        req_mods+=("modules/amneziawg.sh")
+    fi
+    if [[ "$need_telemt" -eq 1 || "$need_caddy" -eq 1 ]] && protocols_is_enabled telemt; then
+        req_mods+=("modules/caddy.sh" "modules/telemt.sh")
+    fi
+    _maint_require_modules "${req_mods[@]}" || return 1
 
     if [[ "$need_caddy" -eq 1 ]]; then
         state_update_jq '.proxy.components.caddy = "rotating"'
@@ -527,33 +547,39 @@ _maint_update_menu() {
         IFS= read -r u_choice || return 0
 
         case "$u_choice" in
-            1) _maint_update_geodata; ui_pause ;;
-            2) ui_confirm "Обновить бинарник Xray-core?" "Y" && _maint_update_xray; ui_pause ;;
+            1) _maint_require_modules "modules/xray.sh" && _maint_update_geodata; ui_pause ;;
+            2) ui_confirm "Обновить бинарник Xray-core?" "Y" && _maint_require_modules "modules/xray.sh" && _maint_update_xray; ui_pause ;;
             3)
                 if ! protocols_is_enabled telemt; then
                     log_warning "maintenance" "TeleMT не установлен на этом сервере."
                 else
-                    ui_confirm "Обновить TeleMT и пересобрать tproxy-server?" "Y" && _maint_update_telemt
+                    ui_confirm "Обновить TeleMT и пересобрать tproxy-server?" "Y" && _maint_require_modules "modules/caddy.sh" "modules/telemt.sh" && _maint_update_telemt
                 fi
                 ui_pause
                 ;;
-            4) ui_confirm "Пересобрать Caddy + NaiveProxy (занимает 2-4 минуты)?" "N" && _maint_update_caddy; ui_pause ;;
+            4) ui_confirm "Пересобрать Caddy + NaiveProxy (занимает 2-4 минуты)?" "N" && _maint_require_modules "modules/caddy.sh" && _maint_update_caddy; ui_pause ;;
             5)
                 if ! protocols_is_enabled mieru && [[ ! -x "$OMEGA_MIERU_BIN" ]]; then
                     log_warning "maintenance" "Mieru не установлен на этом сервере."
                 else
-                    ui_confirm "Обновить бинарник Mieru (mita)?" "Y" && mieru_update_binary
+                    ui_confirm "Обновить бинарник Mieru (mita)?" "Y" && _maint_require_modules "modules/mieru.sh" && mieru_update_binary
                 fi
                 ui_pause
                 ;;
             6)
                 if ui_confirm "Выполнить последовательное обновление всех установленных компонентов?" "N"; then
-                    _maint_update_geodata \
-                        && _maint_update_xray \
-                        && { ! protocols_is_enabled telemt || _maint_update_telemt; } \
-                        && { ! protocols_is_enabled mieru || mieru_update_binary; } \
-                        && { ! protocols_is_enabled telemt_mtproto || telemt_mtproto_update_binary; } \
-                        && _maint_update_caddy
+                    local upd_mods=("modules/xray.sh" "modules/caddy.sh")
+                    if protocols_is_enabled telemt; then upd_mods+=("modules/telemt.sh"); fi
+                    if protocols_is_enabled mieru; then upd_mods+=("modules/mieru.sh"); fi
+                    if protocols_is_enabled telemt_mtproto; then upd_mods+=("modules/telemt_mtproto.sh"); fi
+                    if _maint_require_modules "${upd_mods[@]}"; then
+                        _maint_update_geodata \
+                            && _maint_update_xray \
+                            && { ! protocols_is_enabled telemt || _maint_update_telemt; } \
+                            && { ! protocols_is_enabled mieru || mieru_update_binary; } \
+                            && { ! protocols_is_enabled telemt_mtproto || telemt_mtproto_update_binary; } \
+                            && _maint_update_caddy
+                    fi
                 fi
                 ui_pause
                 ;;
@@ -561,7 +587,7 @@ _maint_update_menu() {
                 if ! protocols_is_enabled telemt_mtproto && [[ ! -x "$OMEGA_TELEMT_MTPROTO_BIN" ]]; then
                     log_warning "maintenance" "TeleMT MTProto не установлен на этом сервере."
                 else
-                    ui_confirm "Обновить изолированный бинарник TeleMT MTProto?" "Y" && telemt_mtproto_update_binary
+                    ui_confirm "Обновить изолированный бинарник TeleMT MTProto?" "Y" && _maint_require_modules "modules/telemt_mtproto.sh" && telemt_mtproto_update_binary
                 fi
                 ui_pause
                 ;;
@@ -735,14 +761,41 @@ maintenance_menu_run() {
 
         case "$m_choice" in
             1) _maint_status_and_audit; ui_pause ;;
-            2) _maint_change_theme; ui_pause ;;
-            3) _maint_change_fingerprint; ui_pause ;;
-            4) _maint_rotate_menu ;;
+            2) _maint_require_modules "modules/decoys.sh" && _maint_change_theme; ui_pause ;;
+            3) _maint_require_modules "modules/portal.sh" && _maint_change_fingerprint; ui_pause ;;
+            4)
+                local rot_mods=("modules/caddy.sh" "modules/xray.sh" "modules/portal.sh")
+                if protocols_is_enabled amneziawg; then rot_mods+=("modules/amneziawg.sh"); fi
+                if protocols_is_enabled telemt; then rot_mods+=("modules/telemt.sh"); fi
+                if protocols_is_enabled mieru || [[ -x "${OMEGA_MIERU_BIN:-/usr/local/bin/mita}" ]]; then
+                    rot_mods+=("modules/mieru.sh")
+                fi
+                if protocols_is_enabled telemt_mtproto || [[ -f "${OMEGA_TELEMT_MTPROTO_CONF:-/etc/telemt-mtproto/config.toml}" ]]; then
+                    rot_mods+=("modules/telemt_mtproto.sh")
+                fi
+                if _maint_require_modules "${rot_mods[@]}"; then
+                    _maint_rotate_menu
+                else
+                    ui_pause
+                fi
+                ;;
             5) _maint_update_menu ;;
             6) _maint_backups_menu ;;
             7) _maint_show_access_summary; ui_pause ;;
-            8) mieru_menu_run ;;
-            9) telemt_mtproto_menu_run ;;
+            8)
+                if _maint_require_modules "modules/mieru.sh" "modules/portal.sh"; then
+                    mieru_menu_run
+                else
+                    ui_pause
+                fi
+                ;;
+            9)
+                if _maint_require_modules "modules/telemt_mtproto.sh" "modules/portal.sh"; then
+                    telemt_mtproto_menu_run
+                else
+                    ui_pause
+                fi
+                ;;
             0) return 0 ;;
             *) log_warning "maintenance" "Некорректный выбор. Введите число от 0 до 9." ;;
         esac

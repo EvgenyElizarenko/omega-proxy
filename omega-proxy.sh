@@ -10,103 +10,412 @@ unset HISTFILE
 OMEGA_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly OMEGA_ROOT
 
-# Предварительная проверка базовых файлов до загрузки
-for _req in \
+# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc6)
+readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc6"
+readonly OMEGA_REMOTE_REPO="${OMEGA_REMOTE_REPO:-EvgenyElizarenko/omega-proxy}"
+readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc6}"
+readonly OMEGA_REMOTE_BASE_URL="${OMEGA_REMOTE_BASE_URL:-https://raw.githubusercontent.com/${OMEGA_REMOTE_REPO}/${OMEGA_REMOTE_REF}}"
+readonly OMEGA_FETCH_RETRIES="${OMEGA_FETCH_RETRIES:-3}"
+readonly OMEGA_FETCH_CONNECT_TIMEOUT="${OMEGA_FETCH_CONNECT_TIMEOUT:-10}"
+readonly OMEGA_FETCH_MAX_TIME="${OMEGA_FETCH_MAX_TIME:-30}"
+readonly OMEGA_FETCH_MIN_FREE_KB="${OMEGA_FETCH_MIN_FREE_KB:-5120}"
+
+# BEGIN_OMEGA_MANIFEST
+declare -rA _OMEGA_MANIFEST_SHA256=(
+    ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
+    ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
+    ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
+    ["core/constants.sh"]="37470e3f54ab60800c89b0d2a943a8c0713f124e8f7dd0a43d62e43ec2a4ee69"
+    ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
+    ["core/lock.sh"]="d0454335b4946012536ca3c7af262930f2e103373b7443e049aeae488d86e33e"
+    ["core/logging.sh"]="fc93aa43e3be3f382659b30b5f18e8c3c374da4c2a3eea674d61e296e3c8e3d6"
+    ["core/resources.sh"]="d7fc68f896667a1506ff2c65cbb2770bed2dc08138a384e9f1484f339b2024ed"
+    ["core/secrets.sh"]="534ffda539524cf91eea7a6b5ce8faba7aa6036ffd6472050425f62d1fff1f3a"
+    ["core/state.sh"]="b4daee03e28828444c7a4975eab15e64c3c26a6bbf8a557532eccd1cabc6a9ad"
+    ["core/transaction.sh"]="565725c8d61c2b6aacb7538803cf78c22d9503ec575cdacac8281ee87f8fce52"
+    ["core/ui.sh"]="f0116bce00c3cbe3b9b517ff78020f102492d5db94bed45cb3c803d3084bca61"
+    ["modules/amneziawg.sh"]="f38f1a51fea0dca9df4fd73322521a32f7cc0c441aa4aaafa22500e729a109ea"
+    ["modules/caddy.sh"]="a4ea0b7f3521c00d995b59febbf848d14a9284cd30624e88fa7e191df4bf596d"
+    ["modules/decoys.sh"]="cb4f7d7db69215b12e2f215445a7345601f0b96752b53db3af5b4625101f6b98"
+    ["modules/init_server.sh"]="82e7e0572aa157e368b2377de8344156198eec07494c0695a5c30b6865bec55c"
+    ["modules/maintenance.sh"]="f04872f1bcda883f2cbc15d9b6ceb67056105b285d5a40fb7034753583c2af56"
+    ["modules/mieru.sh"]="c6cbb3153ceadfb158950f64a24a83c1d99e585e69282577df7f0d6edf87f4ec"
+    ["modules/migrate.sh"]="30727d53aaeaf36af15d939341b7e723d0e387c15089e39819c32bc14303f547"
+    ["modules/portal.sh"]="5a12c603e0be3c0073a29f792593a446fe135550ea0592119a49b26ef3415fa1"
+    ["modules/reinstall.sh"]="ec104e8186e33d99df8627b9c5d252bd8c4547e45b0b6ac07cb33832e64e1dc6"
+    ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
+    ["modules/telemt_mtproto.sh"]="b89cf382c6e130c16b5afee03e52d188bda6f3621ebbafcee8327517f3d7a9ec"
+    ["modules/xray.sh"]="b5ee444972fcee19220afeb3bf33ea13daf8ae4aa6a04d712400a7c01252ad42"
+)
+# END_OMEGA_MANIFEST
+
+declare -A _OMEGA_LOADED_FILES=()
+_OMEGA_FETCH_TMPDIR=""
+
+_omega_loader_log() {
+    local level="$1"
+    local msg="$2"
+    case "$level" in
+        INFO)
+            if declare -F log_info >/dev/null 2>&1; then
+                log_info "loader" "$msg"
+            else
+                printf '[INFO] [loader] %s\n' "$msg" >&2
+            fi
+            ;;
+        WARNING)
+            if declare -F log_warning >/dev/null 2>&1; then
+                log_warning "loader" "$msg"
+            else
+                printf '[WARNING] [loader] %s\n' "$msg" >&2
+            fi
+            ;;
+        ERROR)
+            if declare -F log_error >/dev/null 2>&1; then
+                log_error "loader" "$msg"
+            else
+                printf '[ERROR] [loader] %s\n' "$msg" >&2
+            fi
+            ;;
+    esac
+}
+
+_omega_sha256_of() {
+    local fpath="$1"
+    sha256sum "$fpath" 2>/dev/null | awk '{print tolower($1)}'
+}
+
+_omega_file_matches_manifest() {
+    local rel="$1"
+    local fpath="$2"
+    local expected actual
+
+    expected="${_OMEGA_MANIFEST_SHA256[$rel]:-}"
+    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+    [[ -f "$fpath" && -r "$fpath" && -s "$fpath" ]] || return 1
+
+    actual="$(_omega_sha256_of "$fpath")"
+    [[ "$actual" == "$expected" ]]
+}
+
+_omega_check_free_space() {
+    local target_dir="$1"
+    local avail_kb=""
+    avail_kb="$(df -Pk "$target_dir" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+    if [[ "$avail_kb" =~ ^[0-9]+$ ]] && (( avail_kb < OMEGA_FETCH_MIN_FREE_KB )); then
+        _omega_loader_log "ERROR" "Недостаточно свободного места в ${target_dir}: доступно ${avail_kb} КБ, требуется минимум ${OMEGA_FETCH_MIN_FREE_KB} КБ."
+        return 1
+    fi
+    return 0
+}
+
+_omega_apply_target_perms() {
+    local target_path="$1"
+    local ref_dir="$2"
+    local mode="$3"
+    local owner_grp=""
+
+    chmod "$mode" "$target_path" 2>/dev/null || true
+    owner_grp="$(stat -c '%u:%g' "$ref_dir" 2>/dev/null || true)"
+    if [[ "$owner_grp" =~ ^[0-9]+:[0-9]+$ ]] && [[ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]]; then
+        chown "$owner_grp" "$target_path" 2>/dev/null || true
+    fi
+}
+
+_omega_download_once() {
+    local url="$1"
+    local out_file="$2"
+    local err_file="$3"
+    local http_code="" rc=0
+
+    rm -f "$out_file" "$err_file"
+
+    if [[ "$url" == file://* ]]; then
+        if [[ "${OMEGA_ALLOW_LOCAL_SOURCE:-0}" != "1" ]]; then
+            printf 'LOCAL_SOURCE_DISABLED' > "$err_file"
+            printf '000'
+            return 2
+        fi
+        local local_path="${url#file://}"
+        if [[ -f "$local_path" && -r "$local_path" ]]; then
+            cp -f "$local_path" "$out_file" 2>"$err_file" || { printf '000'; return 1; }
+            printf '200'
+            return 0
+        fi
+        printf '404'
+        return 2
+    fi
+
+    if [[ "$url" != https://* ]]; then
+        printf 'NON_HTTPS_URL_BLOCKED' > "$err_file"
+        printf '000'
+        return 2
+    fi
+
+    if command -v curl >/dev/null 2>&1; then
+        http_code="$(curl -sSL \
+            --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --connect-timeout "$OMEGA_FETCH_CONNECT_TIMEOUT" \
+            --max-time "$OMEGA_FETCH_MAX_TIME" \
+            -o "$out_file" \
+            -w '%{http_code}' \
+            "$url" 2>"$err_file")" || rc=$?
+        printf '%s' "${http_code:-000}"
+        if [[ "$rc" -ne 0 ]]; then
+            return 1
+        fi
+        if [[ "$http_code" == "200" ]]; then
+            return 0
+        fi
+        case "$http_code" in
+            400|401|403|404|410) return 2 ;;
+            *) return 1 ;;
+        esac
+    fi
+
+    if command -v wget >/dev/null 2>&1; then
+        if wget --https-only --secure-protocol=TLSv1_2 \
+            --timeout="$OMEGA_FETCH_MAX_TIME" --tries=1 \
+            -S -q -O "$out_file" "$url" 2>"$err_file"; then
+            printf '200'
+            return 0
+        fi
+        http_code="$(awk '/^[[:space:]]*HTTP\/[0-9.]+/{c=$2} END{print c}' "$err_file" 2>/dev/null || true)"
+        printf '%s' "${http_code:-000}"
+        case "$http_code" in
+            400|401|403|404|410) return 2 ;;
+            *) return 1 ;;
+        esac
+    fi
+
+    printf 'Не найдены утилиты curl или wget для загрузки с GitHub.' > "$err_file"
+    printf '000'
+    return 2
+}
+
+_omega_validate_staged_file() {
+    local rel="$1"
+    local tmp_file="$2"
+    local expected actual
+
+    if [[ ! -f "$tmp_file" || ! -s "$tmp_file" ]]; then
+        _omega_loader_log "ERROR" "Загруженный файл ${rel} пуст или отсутствует."
+        return 1
+    fi
+    if head -n 1 "$tmp_file" | grep -qiE '^[[:space:]]*<(!doctype|html)'; then
+        _omega_loader_log "ERROR" "Вместо скрипта ${rel} получена HTML-страница."
+        return 1
+    fi
+    if LC_ALL=C grep -q $'\r' "$tmp_file"; then
+        _omega_loader_log "ERROR" "Файл ${rel} содержит недопустимые переводы строк CRLF."
+        return 1
+    fi
+    if ! bash -n "$tmp_file" >/dev/null 2>&1; then
+        _omega_loader_log "ERROR" "Синтаксическая проверка (bash -n) для загруженного файла ${rel} не пройдена."
+        return 1
+    fi
+
+    expected="${_OMEGA_MANIFEST_SHA256[$rel]:-}"
+    actual="$(_omega_sha256_of "$tmp_file")"
+    if [[ -z "$expected" || "$actual" != "$expected" ]]; then
+        _omega_loader_log "ERROR" "Ошибка SHA-256 для ${rel}: ожидалось ${expected:-<нет>}, получено ${actual:-<нет>}."
+        return 1
+    fi
+    return 0
+}
+
+_omega_sync_local_sha256sums() {
+    local sums_file="${OMEGA_ROOT}/SHA256SUMS"
+    [[ -f "$sums_file" ]] || return 0
+    if grep -Eq ' [ *](patch|docs|scripts)/| [ *]RELEASE\.txt$' "$sums_file"; then
+        return 0
+    fi
+    local tmp_sums rel
+    tmp_sums="$(mktemp "${OMEGA_ROOT}/.SHA256SUMS.XXXXXX")" || return 1
+    if (
+        cd "$OMEGA_ROOT" || exit 1
+        : > "$tmp_sums"
+        while IFS= read -r rel; do
+            [[ -z "$rel" ]] && continue
+            printf '%s  %s\n' "$(_omega_sha256_of "$rel")" "$rel" >> "$tmp_sums"
+        done < <(find . -maxdepth 2 -type f -name '*.sh' | sed 's|^\./||' | LC_ALL=C sort)
+    ); then
+        _omega_apply_target_perms "$tmp_sums" "$OMEGA_ROOT" 0640
+        mv -f "$tmp_sums" "$sums_file"
+    else
+        rm -f "$tmp_sums"
+        return 1
+    fi
+}
+
+_omega_verify_loaded_manifest() {
+    local root_dir="$1"
+    local rel
+    for rel in "${!_OMEGA_LOADED_FILES[@]}"; do
+        if ! _omega_file_matches_manifest "$rel" "${root_dir}/${rel}"; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+omega_ensure_files() {
+    local missing=()
+    local -A seen_missing=()
+    local rel dst
+
+    for rel in "$@"; do
+        if [[ -z "${_OMEGA_MANIFEST_SHA256[$rel]:-}" ]]; then
+            _omega_loader_log "ERROR" "Запрошен неизвестный файл вне манифеста ${OMEGA_BOOTSTRAP_VERSION}: ${rel}"
+            return 1
+        fi
+        if [[ -n "${seen_missing[$rel]:-}" ]]; then
+            continue
+        fi
+        dst="${OMEGA_ROOT}/${rel}"
+        if ! _omega_file_matches_manifest "$rel" "$dst"; then
+            seen_missing["$rel"]=1
+            missing+=("$rel")
+        fi
+    done
+
+    [[ "${#missing[@]}" -eq 0 ]] && return 0
+
+    if [[ ! -w "$OMEGA_ROOT" ]]; then
+        _omega_loader_log "ERROR" "Нет прав на запись в ${OMEGA_ROOT} для загрузки модулей (${missing[*]})."
+        return 1
+    fi
+    _omega_check_free_space "$OMEGA_ROOT" || return 1
+
+    local stage_dir
+    stage_dir="$(mktemp -d "${OMEGA_ROOT}/.omega-fetch.XXXXXX")" || {
+        _omega_loader_log "ERROR" "Не удалось создать временный каталог загрузки в ${OMEGA_ROOT}."
+        return 1
+    }
+    _OMEGA_FETCH_TMPDIR="$stage_dir"
+
+    local err_file="${stage_dir}/.fetch.err"
+    local base_url="${OMEGA_REMOTE_BASE_URL%/}"
+    local url staged_path attempt delay http_code dl_rc err_msg
+
+    _omega_loader_log "INFO" "Загрузка недостающих/обновлённых модулей v${OMEGA_BOOTSTRAP_VERSION} (${#missing[@]} шт.) из ${base_url}..."
+
+    for rel in "${missing[@]}"; do
+        url="${base_url}/${rel}"
+        staged_path="${stage_dir}/${rel}"
+        mkdir -p "$(dirname "$staged_path")"
+
+        attempt=1
+        while true; do
+            dl_rc=0
+            http_code="$(_omega_download_once "$url" "$staged_path" "$err_file")" || dl_rc=$?
+            if [[ "$dl_rc" -eq 0 ]]; then
+                if _omega_validate_staged_file "$rel" "$staged_path"; then
+                    break
+                fi
+                rm -rf -- "$stage_dir"
+                _OMEGA_FETCH_TMPDIR=""
+                return 1
+            fi
+
+            err_msg="$(head -n 1 "$err_file" 2>/dev/null || true)"
+            if [[ "$dl_rc" -eq 2 || "$attempt" -ge "$OMEGA_FETCH_RETRIES" ]]; then
+                _omega_loader_log "ERROR" "Не удалось загрузить ${rel} (URL: ${url}, HTTP: ${http_code}${err_msg:+, ${err_msg}})."
+                rm -rf -- "$stage_dir"
+                _OMEGA_FETCH_TMPDIR=""
+                return 1
+            fi
+
+            delay=$(( attempt * 2 ))
+            _omega_loader_log "WARNING" "Сбой загрузки ${rel} (попытка ${attempt}/${OMEGA_FETCH_RETRIES}, HTTP: ${http_code}). Повтор через ${delay}с..."
+            sleep "$delay"
+            attempt=$((attempt + 1))
+        done
+    done
+
+    local target_dir
+    for rel in "${missing[@]}"; do
+        dst="${OMEGA_ROOT}/${rel}"
+        target_dir="$(dirname "$dst")"
+        if [[ ! -d "$target_dir" ]]; then
+            mkdir -p "$target_dir"
+            _omega_apply_target_perms "$target_dir" "$OMEGA_ROOT" 0750
+        fi
+        _omega_apply_target_perms "${stage_dir}/${rel}" "$OMEGA_ROOT" 0640
+        mv -f "${stage_dir}/${rel}" "$dst"
+    done
+
+    rm -rf -- "$stage_dir"
+    _OMEGA_FETCH_TMPDIR=""
+    _omega_sync_local_sha256sums || true
+    _omega_loader_log "INFO" "Загрузка и проверка SHA-256 завершены успешно (${#missing[@]} шт.)."
+    return 0
+}
+
+omega_require_files() {
+    omega_ensure_files "$@" || return 1
+    local rel
+    for rel in "$@"; do
+        if [[ -n "${_OMEGA_LOADED_FILES[$rel]:-}" ]]; then
+            continue
+        fi
+        # shellcheck source=/dev/null
+        source "${OMEGA_ROOT}/${rel}"
+        _OMEGA_LOADED_FILES["$rel"]=1
+    done
+    return 0
+}
+
+_global_cleanup() {
+    local rc=$?
+    if [[ "$rc" -ne 0 && "${TX_ACTIVE:-0}" -eq 1 ]] && declare -F tx_rollback >/dev/null 2>&1; then
+        tx_rollback "Аварийное завершение процесса (код ${rc})" 2>/dev/null || true
+    fi
+    if declare -F _caddy_cleanup_build >/dev/null 2>&1; then _caddy_cleanup_build 2>/dev/null || true; fi
+    if declare -F _telemt_cleanup_build >/dev/null 2>&1; then _telemt_cleanup_build 2>/dev/null || true; fi
+    if declare -F _telemt_mtproto_cleanup_tmp >/dev/null 2>&1; then _telemt_mtproto_cleanup_tmp 2>/dev/null || true; fi
+    if declare -F _init_cleanup_temp >/dev/null 2>&1; then _init_cleanup_temp 2>/dev/null || true; fi
+    if [[ -n "${_OMEGA_FETCH_TMPDIR:-}" && -d "${_OMEGA_FETCH_TMPDIR}" ]]; then
+        rm -rf -- "${_OMEGA_FETCH_TMPDIR}" 2>/dev/null || true
+    fi
+    if declare -F lock_release >/dev/null 2>&1; then lock_release 2>/dev/null || true; fi
+    if [[ "$rc" -ne 0 ]] && declare -F log_debug >/dev/null 2>&1; then
+        log_debug "main" "Завершение работы с кодом ${rc}."
+    fi
+}
+trap '_global_cleanup' EXIT
+trap 'printf "\n"; if declare -F log_warning >/dev/null 2>&1; then log_warning "main" "Получен сигнал прерывания. Выполняется безопасная очистка..."; else printf "[WARNING] Получен сигнал прерывания. Выполняется безопасная очистка...\n" >&2; fi; exit 130' INT TERM
+
+# Загрузка и проверка базового ядра, необходимого для запуска и главного меню
+if ! omega_ensure_files \
     "core/constants.sh" \
     "core/logging.sh" \
     "core/ui.sh" \
     "core/lock.sh" \
     "core/checks.sh" \
-    "core/state.sh" \
-    "core/secrets.sh" \
-    "core/backup.sh" \
-    "core/transaction.sh" \
-    "core/resources.sh" \
-    "core/domains.sh" \
-    "core/acme.sh" \
-    "modules/caddy.sh" \
-    "modules/xray.sh" \
-    "modules/amneziawg.sh" \
-    "modules/telemt.sh" \
-    "modules/mieru.sh" \
-    "modules/telemt_mtproto.sh" \
-    "modules/decoys.sh" \
-    "modules/portal.sh" \
-    "modules/maintenance.sh" \
-    "modules/reinstall.sh" \
-    "modules/migrate.sh" \
-    "modules/init_server.sh"; do
-    if [[ ! -r "${OMEGA_ROOT}/${_req}" ]]; then
-        printf '[ERROR] Отсутствует обязательный модуль: %s/%s\n' "$OMEGA_ROOT" "$_req" >&2
-        exit 1
-    fi
-done
+    "core/state.sh"; then
+    printf '[ERROR] Не удалось подготовить базовые модули ядра Omega_Proxy v%s.\n' "$OMEGA_BOOTSTRAP_VERSION" >&2
+    exit 1
+fi
 
 # shellcheck source=core/constants.sh
 source "${OMEGA_ROOT}/core/constants.sh"
+_OMEGA_LOADED_FILES["core/constants.sh"]=1
 # shellcheck source=core/logging.sh
 source "${OMEGA_ROOT}/core/logging.sh"
+_OMEGA_LOADED_FILES["core/logging.sh"]=1
 # shellcheck source=core/ui.sh
 source "${OMEGA_ROOT}/core/ui.sh"
+_OMEGA_LOADED_FILES["core/ui.sh"]=1
 # shellcheck source=core/lock.sh
 source "${OMEGA_ROOT}/core/lock.sh"
+_OMEGA_LOADED_FILES["core/lock.sh"]=1
 # shellcheck source=core/checks.sh
 source "${OMEGA_ROOT}/core/checks.sh"
+_OMEGA_LOADED_FILES["core/checks.sh"]=1
 # shellcheck source=core/state.sh
 source "${OMEGA_ROOT}/core/state.sh"
-# shellcheck source=core/secrets.sh
-source "${OMEGA_ROOT}/core/secrets.sh"
-# shellcheck source=core/backup.sh
-source "${OMEGA_ROOT}/core/backup.sh"
-# shellcheck source=core/transaction.sh
-source "${OMEGA_ROOT}/core/transaction.sh"
-# shellcheck source=core/resources.sh
-source "${OMEGA_ROOT}/core/resources.sh"
-# shellcheck source=core/domains.sh
-source "${OMEGA_ROOT}/core/domains.sh"
-# shellcheck source=core/acme.sh
-source "${OMEGA_ROOT}/core/acme.sh"
-# shellcheck source=modules/caddy.sh
-source "${OMEGA_ROOT}/modules/caddy.sh"
-# shellcheck source=modules/xray.sh
-source "${OMEGA_ROOT}/modules/xray.sh"
-# shellcheck source=modules/amneziawg.sh
-source "${OMEGA_ROOT}/modules/amneziawg.sh"
-# shellcheck source=modules/telemt.sh
-source "${OMEGA_ROOT}/modules/telemt.sh"
-# shellcheck source=modules/mieru.sh
-source "${OMEGA_ROOT}/modules/mieru.sh"
-# shellcheck source=modules/telemt_mtproto.sh
-source "${OMEGA_ROOT}/modules/telemt_mtproto.sh"
-# shellcheck source=modules/decoys.sh
-source "${OMEGA_ROOT}/modules/decoys.sh"
-# shellcheck source=modules/portal.sh
-source "${OMEGA_ROOT}/modules/portal.sh"
-# shellcheck source=modules/maintenance.sh
-source "${OMEGA_ROOT}/modules/maintenance.sh"
-# shellcheck source=modules/reinstall.sh
-source "${OMEGA_ROOT}/modules/reinstall.sh"
-# shellcheck source=modules/migrate.sh
-source "${OMEGA_ROOT}/modules/migrate.sh"
-# shellcheck source=modules/init_server.sh
-source "${OMEGA_ROOT}/modules/init_server.sh"
-
-_global_cleanup() {
-    local rc=$?
-    if [[ "$rc" -ne 0 && "${TX_ACTIVE:-0}" -eq 1 ]]; then
-        tx_rollback "Аварийное завершение процесса (код ${rc})" 2>/dev/null || true
-    fi
-    _caddy_cleanup_build 2>/dev/null || true
-    _telemt_cleanup_build 2>/dev/null || true
-    _telemt_mtproto_cleanup_tmp 2>/dev/null || true
-    _init_cleanup_temp 2>/dev/null || true
-    lock_release 2>/dev/null || true
-    if [[ "$rc" -ne 0 ]]; then
-        log_debug "main" "Завершение работы с кодом ${rc}."
-    fi
-}
-trap '_global_cleanup' EXIT
-trap 'printf "\n"; log_warning "main" "Получен сигнал прерывания. Выполняется безопасная очистка..."; exit 130' INT TERM
+_OMEGA_LOADED_FILES["core/state.sh"]=1
 
 _render_main_menu() {
     local init_status proxy_installed admin_user ssh_port
@@ -288,6 +597,10 @@ main_loop() {
 
         case "$choice" in
             1)
+                if ! omega_require_files "modules/init_server.sh"; then
+                    ui_pause
+                    continue
+                fi
                 if [[ "$init_status" == "awaiting_reboot" ]]; then
                     log_warning "main" "Обнаружено незавершённое состояние после перезагрузки."
                     if ui_confirm "Запустить проверку завершения (--resume-init)?" "Y"; then
@@ -301,6 +614,16 @@ main_loop() {
                 if [[ "$init_status" != "completed" ]]; then
                     log_warning "main" "Пункт 2 недоступен: сначала завершите Пункт 1 (начальную настройку и проверку после перезагрузки)."
                 else
+                    if ! omega_require_files \
+                        "core/secrets.sh" \
+                        "core/backup.sh" \
+                        "core/transaction.sh" \
+                        "core/resources.sh" \
+                        "core/domains.sh" \
+                        "core/acme.sh"; then
+                        ui_pause
+                        continue
+                    fi
                     protocols_select_interactive
                     local plan_steps=(
                         "Проверка RAM и настройка защищённого /swapfile 2 ГБ (если RAM < 2 ГБ)"
@@ -309,16 +632,44 @@ main_loop() {
                         "Сборка и настройка фронтенда Caddy (80/443 TCP; 443 UDP свободен)"
                         "Установка Xray-core (VLESS XHTTP + vlessenc + Hysteria 2 + BLOCK РФ + автообновление geo-баз)"
                     )
-                    protocols_is_enabled naive && plan_steps+=("Настройка NaiveProxy (HTTP/2 forwardproxy + probe_resistance)")
-                    protocols_is_enabled amneziawg && plan_steps+=("Установка AmneziaWG 3.1 DKMS (MTU 1280, nftables NAT/MSS, kernel watchdog)")
-                    protocols_is_enabled telemt && plan_steps+=("Установка TeleMT (SOCKS5 Xray) + tproxy-server (Telegram Web Proxy)")
-                    protocols_is_enabled mieru && plan_steps+=("Установка Mieru (TCP/UDP, DIRECT или Xray SOCKS5)")
+                    if protocols_is_enabled naive; then
+                        plan_steps+=("Настройка NaiveProxy (HTTP/2 forwardproxy + probe_resistance)")
+                    fi
+                    if protocols_is_enabled amneziawg; then
+                        plan_steps+=("Установка AmneziaWG 3.1 DKMS (MTU 1280, nftables NAT/MSS, kernel watchdog)")
+                    fi
+                    if protocols_is_enabled telemt; then
+                        plan_steps+=("Установка TeleMT (SOCKS5 Xray) + tproxy-server (Telegram Web Proxy)")
+                    fi
+                    if protocols_is_enabled mieru; then
+                        plan_steps+=("Установка Mieru (TCP/UDP, DIRECT или Xray SOCKS5)")
+                    fi
                     plan_steps+=(
                         "Генерация единого оформления Zensical на активных доменах"
                         "Развёртывание портала авторизации (Fail2ban) и панели конфигов/подписок"
                     )
                     ui_print_plan "Установка ${OMEGA_APP_NAME} v${OMEGA_VERSION}" "${plan_steps[@]}"
                     if ui_confirm "Приступить к установке выбранных компонентов?" "Y"; then
+                        local req_mods=(
+                            "modules/caddy.sh"
+                            "modules/xray.sh"
+                            "modules/decoys.sh"
+                            "modules/portal.sh"
+                        )
+                        if protocols_is_enabled amneziawg; then
+                            req_mods+=("modules/amneziawg.sh")
+                        fi
+                        if protocols_is_enabled telemt; then
+                            req_mods+=("modules/telemt.sh" "modules/telemt_mtproto.sh")
+                        fi
+                        if protocols_is_enabled mieru; then
+                            req_mods+=("modules/mieru.sh")
+                        fi
+                        if ! omega_require_files "${req_mods[@]}"; then
+                            protocols_reset_selection
+                            ui_pause
+                            continue
+                        fi
                         resources_check_and_prepare_swap
                         backup_create "pre-install-foundation" >/dev/null
                         local reuse_net=0 existing_dom="" existing_acme="" missing_sub=0
@@ -378,24 +729,51 @@ main_loop() {
                 if [[ "$proxy_installed" != "true" ]]; then
                     log_warning "main" "Нельзя открыть обслуживание: Omega_Proxy ещё не установлен."
                     ui_pause
-                else
+                elif omega_require_files \
+                    "core/secrets.sh" \
+                    "core/backup.sh" \
+                    "core/transaction.sh" \
+                    "core/resources.sh" \
+                    "core/domains.sh" \
+                    "core/acme.sh" \
+                    "modules/maintenance.sh"; then
                     maintenance_menu_run
+                else
+                    ui_pause
                 fi
                 ;;
             4)
                 if [[ "$proxy_installed" != "true" ]]; then
                     log_warning "main" "Нельзя выполнить переустановку: отсутствует установленная конфигурация Omega_Proxy."
                     ui_pause
-                else
+                elif omega_require_files \
+                    "core/secrets.sh" \
+                    "core/backup.sh" \
+                    "core/transaction.sh" \
+                    "core/resources.sh" \
+                    "core/domains.sh" \
+                    "core/acme.sh" \
+                    "modules/reinstall.sh"; then
                     reinstall_menu_run
+                else
+                    ui_pause
                 fi
                 ;;
             5)
                 if [[ "$proxy_installed" != "true" ]]; then
                     log_warning "main" "Нельзя сменить IP/домен: Omega_Proxy ещё не установлен."
                     ui_pause
-                else
+                elif omega_require_files \
+                    "core/secrets.sh" \
+                    "core/backup.sh" \
+                    "core/transaction.sh" \
+                    "core/resources.sh" \
+                    "core/domains.sh" \
+                    "core/acme.sh" \
+                    "modules/migrate.sh"; then
                     migrate_menu_run
+                else
+                    ui_pause
                 fi
                 ;;
             0)
@@ -424,6 +802,7 @@ main() {
     state_init_file
 
     if [[ "${1:-}" == "--resume-init" ]]; then
+        omega_require_files "modules/init_server.sh" || exit 1
         init_server_resume
     fi
 

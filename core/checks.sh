@@ -129,8 +129,27 @@ verify_script_integrity() {
     local root_dir="$1"
     local sums_file="${root_dir}/SHA256SUMS"
 
+    if declare -F _omega_verify_loaded_manifest >/dev/null 2>&1; then
+        if ! _omega_verify_loaded_manifest "$root_dir"; then
+            log_error_report \
+                "Инициализация" \
+                "Проверка целостности SHA-256 загруженных модулей ${OMEGA_APP_NAME}" \
+                "Несовпадение контрольных сумм одного из модулей в ${root_dir} со встроенным манифестом" \
+                "Изменения не вносились" \
+                "Не требуется" \
+                "Выполнение остановлено для защиты от запуска модифицированного кода" \
+                "Удалите повреждённый модуль в ${root_dir} и перезапустите omega-proxy.sh для повторной загрузки с GitHub."
+            return 1
+        fi
+    fi
+
     if [[ ! -f "$sums_file" ]]; then
-        log_debug "checks" "Манифест ${sums_file} пока отсутствует (первый запуск до переноса)."
+        log_debug "checks" "Локальный манифест ${sums_file} отсутствует — используется проверка встроенного манифеста."
+        return 0
+    fi
+
+    if grep -Eq ' [ *](patch|docs|scripts)/| [ *]RELEASE\.txt$' "$sums_file" && [[ ! -d "${root_dir}/patch" ]]; then
+        log_debug "checks" "Обнаружен полный манифест репозитория без каталога patch/ — проверка выполнена по встроенному манифесту."
         return 0
     fi
 

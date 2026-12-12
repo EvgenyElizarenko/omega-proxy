@@ -1,5 +1,5 @@
 project=Omega_Proxy
-version=1.0.0-rc5
-base_version=1.0.0-rc4
-built_at_utc=2026-12-11T18:38:54Z
-patches=050-vless-grpc-xray-caddy,051-telemt-mtproto-install-flow,052-mieru-port-ranges,053-portal-subscriptions-and-layout
+version=1.0.0-rc6
+base_version=1.0.0-rc5
+built_at_utc=2026-12-12T05:58:49Z
+patches=054-dynamic-github-loader

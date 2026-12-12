@@ -310,6 +310,25 @@ _reinstall_mode_full_scratch() {
     fi
 }
 
+_reinstall_require_modules() {
+    declare -F omega_require_files >/dev/null 2>&1 || return 0
+    omega_require_files "$@"
+}
+
+_reinstall_require_enabled_stack() {
+    local mods=("modules/caddy.sh" "modules/xray.sh" "modules/decoys.sh" "modules/portal.sh")
+    if protocols_is_enabled amneziawg; then mods+=("modules/amneziawg.sh"); fi
+    if protocols_is_enabled telemt; then
+        mods+=("modules/telemt.sh" "modules/telemt_mtproto.sh")
+    elif protocols_is_enabled telemt_mtproto || [[ -f "${OMEGA_TELEMT_MTPROTO_CONF:-/etc/telemt-mtproto/config.toml}" ]]; then
+        mods+=("modules/telemt_mtproto.sh")
+    fi
+    if protocols_is_enabled mieru || [[ -x "${OMEGA_MIERU_BIN:-/usr/local/bin/mita}" ]]; then
+        mods+=("modules/mieru.sh")
+    fi
+    _reinstall_require_modules "${mods[@]}"
+}
+
 # Режим 4: Точечная переустановка отдельного компонента
 _reinstall_mode_component() {
     local c_choice bak_id
@@ -332,6 +351,9 @@ _reinstall_mode_component() {
         case "$c_choice" in
             1)
                 if ui_confirm "Переустановить Caddy + NaiveProxy?" "Y"; then
+                    local caddy_mods=("modules/caddy.sh" "modules/portal.sh")
+                    if protocols_is_enabled telemt; then caddy_mods+=("modules/telemt.sh"); fi
+                    _reinstall_require_modules "${caddy_mods[@]}" || { ui_pause; continue; }
                     bak_id="$(backup_create "pre-reinstall-caddy")" || { ui_pause; continue; }
                     if ui_confirm "Пересобрать бинарник Caddy через xcaddy + Go?" "N"; then
                         if ! caddy_build_binary 1; then
@@ -350,6 +372,7 @@ _reinstall_mode_component() {
                 ;;
             2)
                 if ui_confirm "Переустановить Xray-core (VLESS XHTTP + Hysteria 2)?" "Y"; then
+                    _reinstall_require_modules "modules/xray.sh" "modules/portal.sh" || { ui_pause; continue; }
                     bak_id="$(backup_create "pre-reinstall-xray")" || { ui_pause; continue; }
                     if ui_confirm "Перезагрузить бинарник Xray-core с GitHub (SHA-256)?" "N"; then
                         if ! xray_install_binary 1; then
@@ -370,6 +393,7 @@ _reinstall_mode_component() {
                 if ! protocols_is_enabled amneziawg; then
                     log_warning "reinstall" "AmneziaWG 3.1 не установлен на этом сервере."
                 elif ui_confirm "Переустановить AmneziaWG 3.1?" "Y"; then
+                    _reinstall_require_modules "modules/amneziawg.sh" "modules/portal.sh" || { ui_pause; continue; }
                     bak_id="$(backup_create "pre-reinstall-amneziawg")" || { ui_pause; continue; }
                     if amneziawg_install_and_configure && portal_install_and_configure; then
                         log_success "reinstall" "AmneziaWG 3.1 переустановлен и синхронизирован с порталом."
@@ -383,6 +407,7 @@ _reinstall_mode_component() {
                 if ! protocols_is_enabled telemt; then
                     log_warning "reinstall" "TeleMT не установлен на этом сервере."
                 elif ui_confirm "Переустановить TeleMT + tproxy-server?" "Y"; then
+                    _reinstall_require_modules "modules/caddy.sh" "modules/telemt.sh" "modules/telemt_mtproto.sh" "modules/portal.sh" || { ui_pause; continue; }
                     bak_id="$(backup_create "pre-reinstall-telemt")" || { ui_pause; continue; }
                     if ui_confirm "Перезагрузить TeleMT и пересобрать tproxy-server?" "N"; then
                         if ! telemt_install_binary 1 || ! tproxy_build_binary 1; then
@@ -401,6 +426,7 @@ _reinstall_mode_component() {
                 ;;
             5)
                 if ui_confirm "Пересоздать единое оформление на всех 6 доменах (новая тематика)?" "Y"; then
+                    _reinstall_require_modules "modules/decoys.sh" || { ui_pause; continue; }
                     if decoys_install_and_configure 1; then
                         log_success "reinstall" "Сайты на всех 6 доменах пересозданы и проверены по HTTPS."
                     fi
@@ -409,6 +435,7 @@ _reinstall_mode_component() {
                 ;;
             6)
                 if ui_confirm "Переустановить портал авторизации и конфигов (omega-portal)?" "Y"; then
+                    _reinstall_require_modules "modules/portal.sh" || { ui_pause; continue; }
                     bak_id="$(backup_create "pre-reinstall-portal")" || { ui_pause; continue; }
                     if portal_install_and_configure; then
                         log_success "reinstall" "Портал omega-portal переустановлен и проверен."
@@ -422,6 +449,7 @@ _reinstall_mode_component() {
                 if ! protocols_is_enabled mieru && [[ ! -x "$OMEGA_MIERU_BIN" ]]; then
                     log_warning "reinstall" "Mieru не установлен на этом сервере. Установить его можно через Пункт 3 -> 8 -> 1."
                 elif ui_confirm "Переустановить Mieru (mita)?" "Y"; then
+                    _reinstall_require_modules "modules/mieru.sh" "modules/portal.sh" || { ui_pause; continue; }
                     mieru_reinstall
                 fi
                 ui_pause
@@ -430,6 +458,7 @@ _reinstall_mode_component() {
                 if ! protocols_is_enabled telemt_mtproto && [[ ! -x "$OMEGA_TELEMT_MTPROTO_BIN" ]]; then
                     log_warning "reinstall" "TeleMT MTProto не установлен на этом сервере. Установить его можно через Пункт 3 -> 9 -> 1."
                 elif ui_confirm "Переустановить TeleMT MTProto (без влияния на TeleMT Web Proxy)?" "Y"; then
+                    _reinstall_require_modules "modules/telemt_mtproto.sh" "modules/portal.sh" || { ui_pause; continue; }
                     telemt_mtproto_reinstall
                 fi
                 ui_pause
@@ -461,9 +490,16 @@ reinstall_menu_run() {
         IFS= read -r r_choice || return 0
 
         case "$r_choice" in
-            1) _reinstall_mode_repair; ui_pause ;;
-            2) _reinstall_mode_fresh_keys; ui_pause ;;
-            3) _reinstall_mode_full_scratch; ui_pause ;;
+            1) _reinstall_require_enabled_stack && _reinstall_mode_repair; ui_pause ;;
+            2) _reinstall_require_enabled_stack && _reinstall_mode_fresh_keys; ui_pause ;;
+            3)
+                _reinstall_require_modules \
+                    "modules/caddy.sh" "modules/xray.sh" "modules/amneziawg.sh" \
+                    "modules/telemt.sh" "modules/telemt_mtproto.sh" "modules/mieru.sh" \
+                    "modules/decoys.sh" "modules/portal.sh" \
+                    && _reinstall_mode_full_scratch
+                ui_pause
+                ;;
             4) _reinstall_mode_component ;;
             0) return 0 ;;
             *) log_warning "reinstall" "Некорректный выбор. Введите число от 0 до 4." ;;

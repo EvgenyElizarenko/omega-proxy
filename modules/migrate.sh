@@ -410,6 +410,11 @@ _migrate_mode_ip_and_domain() {
     log_info "migrate" "Выдайте клиентам обновлённые подписки HAPP/Karing, ключ AmneziaWG и ссылку tg://webproxy."
 }
 
+_migrate_require_modules() {
+    declare -F omega_require_files >/dev/null 2>&1 || return 0
+    omega_require_files "$@"
+}
+
 # Главный цикл меню смены IP и/или домена (Пункт 5)
 migrate_menu_run() {
     local m_choice cur_ip cur_base
@@ -430,9 +435,27 @@ migrate_menu_run() {
         IFS= read -r m_choice || return 0
 
         case "$m_choice" in
-            1) _migrate_mode_ip; ui_pause ;;
-            2) _migrate_mode_domain; ui_pause ;;
-            3) _migrate_mode_ip_and_domain; ui_pause ;;
+            1)
+                local ip_mods=("modules/portal.sh")
+                if protocols_is_enabled amneziawg; then ip_mods+=("modules/amneziawg.sh"); fi
+                _migrate_require_modules "${ip_mods[@]}" && _migrate_mode_ip
+                ui_pause
+                ;;
+            2)
+                local dom_mods=("modules/caddy.sh" "modules/xray.sh" "modules/decoys.sh" "modules/portal.sh")
+                if protocols_is_enabled telemt; then dom_mods+=("modules/telemt.sh"); fi
+                if protocols_is_enabled telemt_mtproto; then dom_mods+=("modules/telemt_mtproto.sh"); fi
+                _migrate_require_modules "${dom_mods[@]}" && _migrate_mode_domain
+                ui_pause
+                ;;
+            3)
+                local both_mods=("modules/caddy.sh" "modules/xray.sh" "modules/decoys.sh" "modules/portal.sh")
+                if protocols_is_enabled amneziawg; then both_mods+=("modules/amneziawg.sh"); fi
+                if protocols_is_enabled telemt; then both_mods+=("modules/telemt.sh"); fi
+                if protocols_is_enabled telemt_mtproto; then both_mods+=("modules/telemt_mtproto.sh"); fi
+                _migrate_require_modules "${both_mods[@]}" && _migrate_mode_ip_and_domain
+                ui_pause
+                ;;
             0) return 0 ;;
             *) log_warning "migrate" "Некорректный выбор. Введите число от 0 до 3." ;;
         esac

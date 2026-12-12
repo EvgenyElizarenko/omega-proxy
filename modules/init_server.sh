@@ -1009,8 +1009,17 @@ _init_step_handover_and_reboot() {
 
     if [[ "$src_real" != "$dst_real" ]]; then
         cp -f "${OMEGA_ROOT}/omega-proxy.sh" "${target_dir}/omega-proxy.sh"
-        cp -f "${OMEGA_ROOT}/core/"*.sh "${target_dir}/core/"
-        cp -f "${OMEGA_ROOT}/modules/"*.sh "${target_dir}/modules/"
+        local _sh_item
+        for _sh_item in "${OMEGA_ROOT}/core/"*.sh; do
+            if [[ -f "$_sh_item" ]]; then
+                cp -f "$_sh_item" "${target_dir}/core/"
+            fi
+        done
+        for _sh_item in "${OMEGA_ROOT}/modules/"*.sh; do
+            if [[ -f "$_sh_item" ]]; then
+                cp -f "$_sh_item" "${target_dir}/modules/"
+            fi
+        done
     fi
 
     # Генерация и проверка SHA256SUMS всех файлов скрипта (п. 4.8)
