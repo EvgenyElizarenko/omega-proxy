@@ -10,10 +10,10 @@ unset HISTFILE
 OMEGA_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly OMEGA_ROOT
 
-# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc6)
-readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc6"
+# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc7)
+readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc7"
 readonly OMEGA_REMOTE_REPO="${OMEGA_REMOTE_REPO:-EvgenyElizarenko/omega-proxy}"
-readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc6}"
+readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc7}"
 readonly OMEGA_REMOTE_BASE_URL="${OMEGA_REMOTE_BASE_URL:-https://raw.githubusercontent.com/${OMEGA_REMOTE_REPO}/${OMEGA_REMOTE_REF}}"
 readonly OMEGA_FETCH_RETRIES="${OMEGA_FETCH_RETRIES:-3}"
 readonly OMEGA_FETCH_CONNECT_TIMEOUT="${OMEGA_FETCH_CONNECT_TIMEOUT:-10}"
@@ -25,7 +25,7 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
     ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
     ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
     ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
-    ["core/constants.sh"]="37470e3f54ab60800c89b0d2a943a8c0713f124e8f7dd0a43d62e43ec2a4ee69"
+    ["core/constants.sh"]="ba278271d8caa0ab35f408102cf7b88e857bf4f12a0fb3e566a08366da015725"
     ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
     ["core/lock.sh"]="d0454335b4946012536ca3c7af262930f2e103373b7443e049aeae488d86e33e"
     ["core/logging.sh"]="fc93aa43e3be3f382659b30b5f18e8c3c374da4c2a3eea674d61e296e3c8e3d6"
@@ -49,7 +49,29 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
 )
 # END_OMEGA_MANIFEST
 
+# Граф прямых межфайловых зависимостей (для автоматической транзитивной подгрузки)
+declare -rA _OMEGA_MODULE_DEPS=(
+    ["core/acme.sh"]="core/secrets.sh"
+    ["core/backup.sh"]="core/secrets.sh"
+    ["core/domains.sh"]="core/secrets.sh"
+    ["core/transaction.sh"]="core/backup.sh"
+    ["modules/init_server.sh"]="core/secrets.sh"
+    ["modules/caddy.sh"]="core/acme.sh core/domains.sh core/secrets.sh core/transaction.sh"
+    ["modules/xray.sh"]="core/acme.sh core/secrets.sh core/transaction.sh"
+    ["modules/amneziawg.sh"]="core/secrets.sh core/transaction.sh"
+    ["modules/telemt.sh"]="core/secrets.sh core/transaction.sh modules/caddy.sh modules/telemt_mtproto.sh"
+    ["modules/telemt_mtproto.sh"]="core/backup.sh core/domains.sh core/secrets.sh core/transaction.sh modules/portal.sh"
+    ["modules/mieru.sh"]="core/backup.sh core/secrets.sh core/transaction.sh modules/portal.sh"
+    ["modules/decoys.sh"]="core/domains.sh core/transaction.sh"
+    ["modules/portal.sh"]="core/domains.sh core/secrets.sh core/transaction.sh"
+    ["modules/maintenance.sh"]="core/backup.sh core/domains.sh core/secrets.sh"
+    ["modules/reinstall.sh"]="core/acme.sh core/backup.sh core/domains.sh core/resources.sh core/secrets.sh"
+    ["modules/migrate.sh"]="core/acme.sh core/backup.sh core/domains.sh"
+)
+
 declare -A _OMEGA_LOADED_FILES=()
+declare -A _OMEGA_DEP_VISITED=()
+declare -a _OMEGA_EXPANDED_FILES=()
 _OMEGA_FETCH_TMPDIR=""
 
 _omega_loader_log() {
@@ -352,10 +374,35 @@ omega_ensure_files() {
     return 0
 }
 
+_omega_collect_deps_dfs() {
+    local item="$1"
+    if [[ -n "${_OMEGA_DEP_VISITED[$item]:-}" ]]; then
+        return 0
+    fi
+    _OMEGA_DEP_VISITED["$item"]=1
+
+    local dep_str="${_OMEGA_MODULE_DEPS[$item]:-}"
+    if [[ -n "$dep_str" ]]; then
+        local -a deps=()
+        local dep
+        read -r -a deps <<< "$dep_str"
+        for dep in "${deps[@]}"; do
+            _omega_collect_deps_dfs "$dep"
+        done
+    fi
+    _OMEGA_EXPANDED_FILES+=("$item")
+}
+
 omega_require_files() {
-    omega_ensure_files "$@" || return 1
+    _OMEGA_DEP_VISITED=()
+    _OMEGA_EXPANDED_FILES=()
     local rel
     for rel in "$@"; do
+        _omega_collect_deps_dfs "$rel"
+    done
+
+    omega_ensure_files "${_OMEGA_EXPANDED_FILES[@]}" || return 1
+    for rel in "${_OMEGA_EXPANDED_FILES[@]}"; do
         if [[ -n "${_OMEGA_LOADED_FILES[$rel]:-}" ]]; then
             continue
         fi

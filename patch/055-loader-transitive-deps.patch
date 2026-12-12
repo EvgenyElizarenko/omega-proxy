@@ -1,0 +1,146 @@
+--- a/core/constants.sh
++++ b/core/constants.sh
+@@ -3,7 +3,7 @@
+ # shellcheck disable=SC2034
+ 
+ readonly OMEGA_APP_NAME="Omega_Proxy"
+-readonly OMEGA_VERSION="1.0.0-rc6"
++readonly OMEGA_VERSION="1.0.0-rc7"
+ readonly OMEGA_SCHEMA_VERSION=1
+ 
+ readonly OMEGA_ETC_DIR="/etc/omega-proxy"
+--- a/omega-proxy.sh
++++ b/omega-proxy.sh
+@@ -10,10 +10,10 @@
+ OMEGA_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+ readonly OMEGA_ROOT
+ 
+-# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc6)
+-readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc6"
++# Параметры динамического загрузчика модулей с GitHub (v1.0.0-rc7)
++readonly OMEGA_BOOTSTRAP_VERSION="1.0.0-rc7"
+ readonly OMEGA_REMOTE_REPO="${OMEGA_REMOTE_REPO:-EvgenyElizarenko/omega-proxy}"
+-readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc6}"
++readonly OMEGA_REMOTE_REF="${OMEGA_REMOTE_REF:-v1.0.0-rc7}"
+ readonly OMEGA_REMOTE_BASE_URL="${OMEGA_REMOTE_BASE_URL:-https://raw.githubusercontent.com/${OMEGA_REMOTE_REPO}/${OMEGA_REMOTE_REF}}"
+ readonly OMEGA_FETCH_RETRIES="${OMEGA_FETCH_RETRIES:-3}"
+ readonly OMEGA_FETCH_CONNECT_TIMEOUT="${OMEGA_FETCH_CONNECT_TIMEOUT:-10}"
+@@ -25,7 +25,7 @@
+     ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
+     ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
+     ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
+-    ["core/constants.sh"]="37470e3f54ab60800c89b0d2a943a8c0713f124e8f7dd0a43d62e43ec2a4ee69"
++    ["core/constants.sh"]="ba278271d8caa0ab35f408102cf7b88e857bf4f12a0fb3e566a08366da015725"
+     ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
+     ["core/lock.sh"]="d0454335b4946012536ca3c7af262930f2e103373b7443e049aeae488d86e33e"
+     ["core/logging.sh"]="fc93aa43e3be3f382659b30b5f18e8c3c374da4c2a3eea674d61e296e3c8e3d6"
+@@ -49,7 +49,29 @@
+ )
+ # END_OMEGA_MANIFEST
+ 
++# Граф прямых межфайловых зависимостей (для автоматической транзитивной подгрузки)
++declare -rA _OMEGA_MODULE_DEPS=(
++    ["core/acme.sh"]="core/secrets.sh"
++    ["core/backup.sh"]="core/secrets.sh"
++    ["core/domains.sh"]="core/secrets.sh"
++    ["core/transaction.sh"]="core/backup.sh"
++    ["modules/init_server.sh"]="core/secrets.sh"
++    ["modules/caddy.sh"]="core/acme.sh core/domains.sh core/secrets.sh core/transaction.sh"
++    ["modules/xray.sh"]="core/acme.sh core/secrets.sh core/transaction.sh"
++    ["modules/amneziawg.sh"]="core/secrets.sh core/transaction.sh"
++    ["modules/telemt.sh"]="core/secrets.sh core/transaction.sh modules/caddy.sh modules/telemt_mtproto.sh"
++    ["modules/telemt_mtproto.sh"]="core/backup.sh core/domains.sh core/secrets.sh core/transaction.sh modules/portal.sh"
++    ["modules/mieru.sh"]="core/backup.sh core/secrets.sh core/transaction.sh modules/portal.sh"
++    ["modules/decoys.sh"]="core/domains.sh core/transaction.sh"
++    ["modules/portal.sh"]="core/domains.sh core/secrets.sh core/transaction.sh"
++    ["modules/maintenance.sh"]="core/backup.sh core/domains.sh core/secrets.sh"
++    ["modules/reinstall.sh"]="core/acme.sh core/backup.sh core/domains.sh core/resources.sh core/secrets.sh"
++    ["modules/migrate.sh"]="core/acme.sh core/backup.sh core/domains.sh"
++)
++
+ declare -A _OMEGA_LOADED_FILES=()
++declare -A _OMEGA_DEP_VISITED=()
++declare -a _OMEGA_EXPANDED_FILES=()
+ _OMEGA_FETCH_TMPDIR=""
+ 
+ _omega_loader_log() {
+@@ -352,10 +374,35 @@
+     return 0
+ }
+ 
++_omega_collect_deps_dfs() {
++    local item="$1"
++    if [[ -n "${_OMEGA_DEP_VISITED[$item]:-}" ]]; then
++        return 0
++    fi
++    _OMEGA_DEP_VISITED["$item"]=1
++
++    local dep_str="${_OMEGA_MODULE_DEPS[$item]:-}"
++    if [[ -n "$dep_str" ]]; then
++        local -a deps=()
++        local dep
++        read -r -a deps <<< "$dep_str"
++        for dep in "${deps[@]}"; do
++            _omega_collect_deps_dfs "$dep"
++        done
++    fi
++    _OMEGA_EXPANDED_FILES+=("$item")
++}
++
+ omega_require_files() {
+-    omega_ensure_files "$@" || return 1
++    _OMEGA_DEP_VISITED=()
++    _OMEGA_EXPANDED_FILES=()
+     local rel
+     for rel in "$@"; do
++        _omega_collect_deps_dfs "$rel"
++    done
++
++    omega_ensure_files "${_OMEGA_EXPANDED_FILES[@]}" || return 1
++    for rel in "${_OMEGA_EXPANDED_FILES[@]}"; do
+         if [[ -n "${_OMEGA_LOADED_FILES[$rel]:-}" ]]; then
+             continue
+         fi
+--- a/docs/LOADER.md
++++ b/docs/LOADER.md
+@@ -1,14 +1,14 @@
+-# Динамический загрузчик модулей Omega_Proxy (v1.0.0-rc6)
++# Динамический загрузчик модулей Omega_Proxy (v1.0.0-rc7)
+ 
+ ## 1. Принцип работы
+ 
+-Начиная с версии **1.0.0-rc6**, для развёртывания на чистом VPS достаточно скачать один файл `omega-proxy.sh`. Каталоги `core/` и `modules/` загружаются автоматически по требованию выполняемой операции с GitHub Raw (`EvgenyElizarenko/omega-proxy`), строго привязанные к тегу релиза `v1.0.0-rc6`.
++Начиная с версии **1.0.0-rc7**, для развёртывания на чистом VPS достаточно скачать один файл `omega-proxy.sh`. Каталоги `core/` и `modules/` загружаются автоматически по требованию выполняемой операции с GitHub Raw (`EvgenyElizarenko/omega-proxy`), строго привязанные к тегу релиза `v1.0.0-rc7`.
+ 
+ ### Запуск на чистом сервере
+ 
+ ```bash
+ mkdir -p /root/omega-proxy && cd /root/omega-proxy
+-curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc6/omega-proxy.sh -o omega-proxy.sh
++curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc7/omega-proxy.sh -o omega-proxy.sh
+ chmod 0750 omega-proxy.sh
+ sudo ./omega-proxy.sh
+ ```
+@@ -26,8 +26,8 @@
+ 
+ ## 3. Контроль версий, целостности и отказоустойчивость
+ 
+-- **Фиксация версии:** в `omega-proxy.sh` закреплены тег `OMEGA_REMOTE_REF="v1.0.0-rc6"` и встроенная таблица `_OMEGA_MANIFEST_SHA256` со всеми 24 хэшами `core/*.sh` и `modules/*.sh`.
++- **Фиксация версии:** в `omega-proxy.sh` закреплены тег `OMEGA_REMOTE_REF="v1.0.0-rc7"` и встроенная таблица `_OMEGA_MANIFEST_SHA256` со всеми 24 хэшами `core/*.sh` и `modules/*.sh`.
+ - **6 барьеров перед подключением файла:** проверка свободного места (минимум 5 МБ), строгий HTTPS (`TLS 1.2+` с `--proto-redir '=https'`), проверка `HTTP 200`, защита от пустых/HTML/CRLF файлов, `bash -n`, точное совпадение SHA-256.
+ - **Атомарность пакета:** при сбое загрузки любого файла временный staging-каталог удаляется, рабочие файлы на сервере не изменяются.
+-- **Работа из кэша:** ранее загруженные и валидные файлы не скачиваются повторно; при наличии устаревшей локальной версии (например, от `rc5`) модуль автоматически обновляется до версии манифеста `rc6`.
++- **Работа из кэша:** ранее загруженные и валидные файлы не скачиваются повторно; при наличии устаревшей локальной версии (например, от `rc5`/`rc6`) модуль автоматически обновляется до версии манифеста `rc7`.
+ - **Синхронизация при разработке:** после любых правок в `core/*.sh` или `modules/*.sh` выполните `./scripts/sync-manifest.sh` (проверка в CI: `./scripts/sync-manifest.sh --check`).
+--- a/RELEASE.txt
++++ b/RELEASE.txt
+@@ -1,5 +1,5 @@
+ project=Omega_Proxy
+-version=1.0.0-rc6
+-base_version=1.0.0-rc5
+-built_at_utc=2026-12-12T05:58:49Z
+-patches=054-dynamic-github-loader
++version=1.0.0-rc7
++base_version=1.0.0-rc6
++built_at_utc=2026-12-12T07:04:59Z
++patches=055-loader-transitive-deps

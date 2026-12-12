@@ -1,5 +1,5 @@
 project=Omega_Proxy
-version=1.0.0-rc6
-base_version=1.0.0-rc5
-built_at_utc=2026-12-12T05:58:49Z
-patches=054-dynamic-github-loader
+version=1.0.0-rc7
+base_version=1.0.0-rc6
+built_at_utc=2026-12-12T07:04:59Z
+patches=055-loader-transitive-deps
