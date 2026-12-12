@@ -1,6 +1,6 @@
 # Эксплуатация, резервные копии и миграция
 
-[Назад к README (RU)](../README.ru.md) | [Back to README (EN)](../README.md)
+[Назад к README (RU)](../README.md) | [Back to README (EN)](../README.en.md)
 
 ## 1. Структура главного меню (`omega-proxy.sh`)
 

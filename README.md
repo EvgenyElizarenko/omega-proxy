@@ -3,75 +3,72 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> | <a href="README.ru.md">Русский</a>
+  <strong>Русский</strong> | <a href="README.en.md">English</a>
 </p>
 
 # Omega_Proxy
 
-**Omega_Proxy** is a self-hosted installer for deploying your own private proxy and VPN server on a clean Linux VPS. You download a single script, answer a few simple prompts in an interactive menu, and get a ready-to-use server with modern connection protocols, automatic HTTPS certificates, built-in server protection, and a personal web dashboard with ready-made connection links.
+**Omega_Proxy** — это удобный установщик для развёртывания собственного приватного прокси- и VPN-сервера на чистом Linux VPS. Вы скачиваете один скрипт, отвечаете на несколько вопросов в интерактивном меню и получаете готовый сервер с современными протоколами подключения, автоматическими HTTPS-сертификатами, встроенной защитой сервера и личной веб-панелью с готовыми ссылками для подключения.
 
 ---
 
-## Key Features
+## Основные возможности
 
-- **Simple step-by-step setup.** An interactive menu guides you through initial server hardening and service installation — no manual config editing required.
-- **One-file launch.** Only `omega-proxy.sh` needs to be downloaded; the remaining modules are fetched automatically from GitHub and verified with SHA-256 checksums.
-- **Choose only what you need.** Basic proxy protocols work out of the box, while optional components (VPN tunnel, Telegram proxies, additional transports) can be enabled or skipped during setup.
-- **Personal web dashboard.** After installation, you get a password-protected web page with subscription links and QR codes for your devices (phone, laptop, router).
-- **Safe updates and rollback.** Before any change, the script creates an encrypted backup and automatically restores the previous working state if anything goes wrong.
-- **Built-in server protection.** Configures firewall rules, brute-force protection, and a dedicated non-root administrator account automatically.
-
----
-
-## What You Need Before Starting
-
-- A clean VPS running **Debian 13** or **Ubuntu 24.04** (`x86_64` / `amd64`).
-- At least **1 GB RAM** (the installer will offer to add swap memory automatically if RAM is under 2 GB) and **10 GB free disk space**.
-- A **domain name** pointed to your server's IPv4 address (with DNS access to create subdomains or wildcard records).
+- **Простая пошаговая настройка.** Интерактивное меню проводит через первоначальную защиту сервера и установку сервисов — редактировать конфиги вручную не нужно.
+- **Запуск из одного файла.** На сервер достаточно скачать только `omega-proxy.sh`; остальные модули подгружаются автоматически с GitHub с обязательной проверкой контрольных сумм SHA-256.
+- **Выбор только нужных компонентов.** Базовые прокси-протоколы работают сразу, а дополнительные возможности (VPN-туннель, прокси для Telegram, дополнительные транспорты) можно включить или пропустить при установке.
+- **Личная веб-панель.** После установки открывается защищённая паролем страница с подписками и QR-кодами для ваших устройств (телефон, ноутбук, роутер).
+- **Безопасные обновления и откат.** Перед любыми изменениями скрипт делает шифрованную резервную копию и автоматически возвращает рабочее состояние при ошибке.
+- **Встроенная защита сервера.** Автоматически настраиваются файрвол, защита от подбора паролей и отдельный пользователь-администратор вместо `root`.
 
 ---
 
-## Quick Start
+## Что понадобится перед началом
 
-Connect to your fresh server as `root` and run this command:
+- Чистый VPS на **Debian 13** или **Ubuntu 24.04** (`x86_64` / `amd64`).
+- Минимум **1 ГБ RAM** (если памяти меньше 2 ГБ, установщик сам предложит создать файл подкачки) и **10 ГБ свободного места** на диске.
+- **Доменное имя**, направленное на IPv4-адрес вашего сервера (с доступом к DNS для создания поддоменов или wildcard-записи).
+
+---
+
+## Быстрый запуск
+
+Подключитесь к чистому серверу под `root` и выполните команду:
 
 ```bash
 mkdir -p /root/omega-proxy && cd /root/omega-proxy && curl -fsSL https://raw.githubusercontent.com/EvgenyElizarenko/omega-proxy/v1.0.0-rc8/omega-proxy.sh -o omega-proxy.sh && chmod 0750 omega-proxy.sh && ./omega-proxy.sh
 ```
 
-### Basic Setup Flow
+### Порядок установки
 
-1. **Select Option 1 (Initial server setup).** The script updates the system, creates an administrator account, changes the SSH port, enables the firewall, and asks to reboot the server.
-2. **Reconnect and finalize.** Log in with the new administrator account and SSH port, then run:
-```bash
-sudo ~/omega-proxy/omega-proxy.sh --resume-init
-```
-3. **Select Option 2 (Install Omega_Proxy).** Choose the protocols you want, enter your domain details, and wait for the installation to finish.
-4. **Open your dashboard.** At the end of installation, the script prints the address and credentials for your personal configuration portal.
+1. **Выберите Пункт 1 (Начальная настройка сервера).** Скрипт обновит систему, создаст учётную запись администратора, сменит SSH-порт, включит файрвол и предложит перезагрузить сервер.
+2. **Подключитесь снова под новым администратором.** Перед перезагрузкой скрипт автоматически копируется в домашнюю папку созданного пользователя. При входе на сервер по новому SSH-порту он запустится автоматически и запросит пароль `sudo` для завершения проверки системы (при необходимости его можно запустить вручную: `sudo ~/omega-proxy/omega-proxy.sh --resume-init`).
+3. **Выберите Пункт 2 (Установка Omega_Proxy).** Отметьте нужные протоколы, укажите параметры домена и дождитесь окончания установки.
+4. **Откройте веб-панель.** По завершении скрипт покажет адрес и данные для входа в личный портал с готовыми конфигами и подписками.
 
 ---
 
-## Managing Your Server Later
+## Управление сервером после установки
 
-Run `sudo ~/omega-proxy/omega-proxy.sh` at any time to:
+В любой момент запустите `sudo ~/omega-proxy/omega-proxy.sh`, чтобы:
 
-- Check service health and view connection summaries (**Option 3**).
-- Rotate passwords, subscription tokens, and protocol keys (**Option 3**).
-- Update components or add optional protocols later (**Option 3**).
-- Repair or reinstall the whole stack or a single component (**Option 4**).
-- Change your server's IP address or domain without starting from scratch (**Option 5**).
+- Проверить состояние сервисов и посмотреть сводку доступов (**Пункт 3**).
+- Сменить пароли, токен подписки и ключи протоколов (**Пункт 3**).
+- Обновить компоненты или доустановить дополнительные протоколы позже (**Пункт 3**).
+- Починить или переустановить весь стек либо отдельный компонент (**Пункт 4**).
+- Сменить IP-адрес сервера или домен без переустановки с нуля (**Пункт 5**).
 
 ---
 
-## Technical Documentation
+## Техническая документация
 
-All technical details are organized in separate guides:
+Вся техническая информация вынесена в отдельные руководства:
 
-- [Architecture & Network Layout](docs/ARCHITECTURE.md) — traffic flow, ports, Unix sockets, directories, and systemd services.
-- [Supported Protocols & Clients](docs/PROTOCOLS.md) — technical parameters for each protocol and compatible client apps.
-- [Dynamic GitHub Loader](docs/LOADER.md) — how on-demand module loading and SHA-256 verification work.
-- [Operations, Backups & Migration](docs/OPERATIONS.md) — maintenance menu, key rotation, reinstall modes, IP/domain migration, and encrypted `age` backups.
-- [Mieru Guide](docs/MIERU.md) — dedicated technical reference for Mieru (`mita`).
-- [TeleMT MTProto Guide](docs/TELEMT_MTPROTO.md) — dedicated technical reference for standalone TeleMT MTProto.
-- [Troubleshooting](docs/TROUBLESHOOTING.md) — diagnostics, logs, firewall checks, and common issues.
-- [Security Policy](SECURITY.md) — threat model, integrity verification, and vulnerability reporting.
+- [Архитектура и сетевая схема](docs/ARCHITECTURE.md) — маршрутизация трафика, порты, Unix-сокеты, структура каталогов и systemd-службы.
+- [Поддерживаемые протоколы и клиенты](docs/PROTOCOLS.md) — технические параметры протоколов и совместимые клиентские приложения.
+- [Динамический загрузчик с GitHub](docs/LOADER.md) — принцип выборочной загрузки модулей и проверки SHA-256.
+- [Эксплуатация, резервные копии и миграция](docs/OPERATIONS.md) — меню обслуживания, ротация ключей, режимы переустановки, смена IP/домена и шифрованные бэкапы `age`.
+- [Руководство по Mieru](docs/MIERU.md) — отдельная техническая документация по Mieru (`mita`).
+- [Руководство по TeleMT MTProto](docs/TELEMT_MTPROTO.md) — отдельная техническая документация по изолированному TeleMT MTProto.
+- [Диагностика и устранение неполадок](docs/TROUBLESHOOTING.md) — проверка служб, журналов, файрвола и решение частых проблем.
+- [Политика безопасности](SECURITY.md) — модель защиты, контроль целостности и порядок сообщения об уязвимостях.

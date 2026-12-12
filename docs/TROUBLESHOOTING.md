@@ -1,6 +1,6 @@
 # Диагностика и устранение неполадок
 
-[Назад к README (RU)](../README.ru.md) | [Back to README (EN)](../README.md)
+[Назад к README (RU)](../README.md) | [Back to README (EN)](../README.en.md)
 
 ## 1. Быстрая диагностика на сервере
 
