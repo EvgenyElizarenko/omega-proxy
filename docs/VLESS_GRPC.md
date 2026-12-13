@@ -1,4 +1,4 @@
-# VLESS gRPC в Omega_Proxy (v1.0.0-rc5)
+# VLESS gRPC в Omega_Proxy (v1.0.0-rc9)
 
 ## 1. Архитектура совместной работы XHTTP и gRPC
 
@@ -20,7 +20,7 @@
 
 - **Портал конфигураций:** отображается в разделе **XRAY** отдельной карточкой **VLESS gRPC** с кнопкой копирования URI и QR-кодом `/api/qr/vless-grpc`.
 - **Подписка HAPP (JSON):** добавлен профиль **Omega VLESS gRPC** (`network: "grpc"`, `multiMode: false`, `alpn: ["h2"]`) с едиными правилами маршрутизации.
-- **Подписка Karing (Base64):** добавлена запись `#Omega-VLESS-gRPC` с сохранением `#Omega-VLESS-XHTTP`, `#Omega-Hysteria2`, NaiveProxy и Mieru.
+- **Подписка Karing (Clash/Mihomo YAML):** добавлен профиль `Omega-VLESS-gRPC` с сохранением `Omega-VLESS-XHTTP`, `Omega-Hysteria2`, NaiveProxy, Mieru и TrustTunnel (`/sub/<token>`, legacy Base64 доступен по `/sub/<token>?format=base64`).
 - **Ротация ключей:** `Пункт 3 -> 3 -> 2` (или полная ротация `8`) ротирует одновременно UUID, `xhttp.path`, `grpc.service_name` и ключи ML-KEM с синхронизацией Caddy, Xray и портала.
 
 ## 3. Диагностика

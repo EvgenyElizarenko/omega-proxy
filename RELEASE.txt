@@ -1,5 +1,5 @@
 project=Omega_Proxy
 version=1.0.0-rc9
 base_version=1.0.0-rc8
-built_at_utc=2026-12-12T19:01:04Z
+built_at_utc=2026-12-13T16:56:12Z
 patches=057-trusttunnel-support

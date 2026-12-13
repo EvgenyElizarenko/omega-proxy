@@ -1,4 +1,4 @@
-# Интеграция Mieru в Omega_Proxy v1.0.0-rc5
+# Интеграция Mieru в Omega_Proxy v1.0.0-rc9
 
 ## 1. Архитектура и изоляция
 
@@ -25,7 +25,7 @@
 При активном Mieru на веб-портале в разделе **NaiveProxy / Mieru** публикуются:
 - раздельные именованные ссылки `mierus://...?port=START-END&...#Omega-Mieru-TCP` и `mierus://...?port=START-END&...#Omega-Mieru-UDP` с отдельными QR-кодами;
 - готовый JSON-конфиг `client_config.json` для официального клиента `mieru`;
-- автоматическое добавление раздельных именованных ссылок `Omega-Mieru-TCP` / `Omega-Mieru-UDP` в Base64-подписку **Karing** (`/sub/<token>`). JSON-подписка **HAPP** не изменяется.
+- автоматическое добавление раздельных профилей `Omega-Mieru-TCP` / `Omega-Mieru-UDP` в Clash/Mihomo YAML-подписку **Karing** (`/sub/<token>`, legacy Base64 доступен по `/sub/<token>?format=base64`). JSON-подписка **HAPP** не изменяется.
 
 > **Важно:** криптография Mieru (`XChaCha20-Poly1305`) зависит от точного системного времени. Часы сервера и клиентского устройства должны быть синхронизированы по NTP (допуск не более 1 минуты).
 

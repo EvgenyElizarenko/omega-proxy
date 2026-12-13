@@ -1,4 +1,4 @@
-# TeleMT Standalone MTProto Proxy в Omega_Proxy (v1.0.0-rc5)
+# TeleMT Standalone MTProto Proxy в Omega_Proxy (v1.0.0-rc9)
 
 ## Назначение и изоляция
 

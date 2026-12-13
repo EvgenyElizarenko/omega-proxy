@@ -39,7 +39,7 @@ index 150c37c..f4fe3a3 100644
  - [Диагностика и устранение неполадок](docs/TROUBLESHOOTING.md) — проверка служб, журналов, файрвола и решение частых проблем.
  - [Политика безопасности](SECURITY.md) — модель защиты, контроль целостности и порядок сообщения об уязвимостях.
 diff --git a/RELEASE.txt b/RELEASE.txt
-index 79350ea..0108f5b 100644
+index 79350ea..79f6c17 100644
 --- a/RELEASE.txt
 +++ b/RELEASE.txt
 @@ -1,5 +1,5 @@
@@ -50,7 +50,7 @@ index 79350ea..0108f5b 100644
 -patches=056-nftables-tables-include
 +version=1.0.0-rc9
 +base_version=1.0.0-rc8
-+built_at_utc=2026-12-12T19:01:04Z
++built_at_utc=2026-12-13T16:56:12Z
 +patches=057-trusttunnel-support
 diff --git a/core/acme.sh b/core/acme.sh
 index c4f75c9..ff94f34 100644
@@ -883,7 +883,7 @@ index b1d2ac7..aafc531 100644
 -- Опциональные: `awg-quick@awg0.service`, `telemt.service`, `tproxy-server.service`, `mita.service`, `telemt-mtproto.service`.
 +- Опциональные: `awg-quick@awg0.service`, `telemt.service`, `tproxy-server.service`, `mita.service`, `telemt-mtproto.service`, `trusttunnel.service`.
 diff --git a/docs/LOADER.md b/docs/LOADER.md
-index 9f59f39..1e8dd13 100644
+index 9f59f39..b77eef9 100644
 --- a/docs/LOADER.md
 +++ b/docs/LOADER.md
 @@ -1,14 +1,14 @@
@@ -909,15 +909,44 @@ index 9f59f39..1e8dd13 100644
  ## 3. Контроль версий, целостности и отказоустойчивость
  
 -- **Фиксация версии:** в `omega-proxy.sh` закреплены тег `OMEGA_REMOTE_REF="v1.0.0-rc8"` и встроенная таблица `_OMEGA_MANIFEST_SHA256` со всеми 24 хэшами `core/*.sh` и `modules/*.sh`.
-+- **Фиксация версии:** в `omega-proxy.sh` закреплены тег `OMEGA_REMOTE_REF="v1.0.0-rc9"` и встроенная таблица `_OMEGA_MANIFEST_SHA256` со всеми 24 хэшами `core/*.sh` и `modules/*.sh`.
++- **Фиксация версии:** в `omega-proxy.sh` закреплены тег `OMEGA_REMOTE_REF="v1.0.0-rc9"` и встроенная таблица `_OMEGA_MANIFEST_SHA256` со всеми 25 хэшами `core/*.sh` и `modules/*.sh` (при замене одного загрузчика запись `omega-proxy.sh` в локальном кэше `SHA256SUMS` синхронизируется автоматически).
  - **6 барьеров перед подключением файла:** проверка свободного места (минимум 5 МБ), строгий HTTPS (`TLS 1.2+` с `--proto-redir '=https'`), проверка `HTTP 200`, защита от пустых/HTML/CRLF файлов, `bash -n`, точное совпадение SHA-256.
  - **Атомарность пакета:** при сбое загрузки любого файла временный staging-каталог удаляется, рабочие файлы на сервере не изменяются.
  - **Работа из кэша:** ранее загруженные и валидные файлы не скачиваются повторно; при наличии устаревшей локальной версии (например, от `rc5`/`rc6`) модуль автоматически обновляется до версии манифеста `rc7`.
+diff --git a/docs/MIERU.md b/docs/MIERU.md
+index fbec510..a6c3c23 100644
+--- a/docs/MIERU.md
++++ b/docs/MIERU.md
+@@ -1,4 +1,4 @@
+-# Интеграция Mieru в Omega_Proxy v1.0.0-rc5
++# Интеграция Mieru в Omega_Proxy v1.0.0-rc9
+ 
+ ## 1. Архитектура и изоляция
+ 
+@@ -25,7 +25,7 @@
+ При активном Mieru на веб-портале в разделе **NaiveProxy / Mieru** публикуются:
+ - раздельные именованные ссылки `mierus://...?port=START-END&...#Omega-Mieru-TCP` и `mierus://...?port=START-END&...#Omega-Mieru-UDP` с отдельными QR-кодами;
+ - готовый JSON-конфиг `client_config.json` для официального клиента `mieru`;
+-- автоматическое добавление раздельных именованных ссылок `Omega-Mieru-TCP` / `Omega-Mieru-UDP` в Base64-подписку **Karing** (`/sub/<token>`). JSON-подписка **HAPP** не изменяется.
++- автоматическое добавление раздельных профилей `Omega-Mieru-TCP` / `Omega-Mieru-UDP` в Clash/Mihomo YAML-подписку **Karing** (`/sub/<token>`, legacy Base64 доступен по `/sub/<token>?format=base64`). JSON-подписка **HAPP** не изменяется.
+ 
+ > **Важно:** криптография Mieru (`XChaCha20-Poly1305`) зависит от точного системного времени. Часы сервера и клиентского устройства должны быть синхронизированы по NTP (допуск не более 1 минуты).
+ 
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 94ddd7b..4aac13a 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -28,3 +28,5 @@
+ - при ошибке на этапе проверки служб или портов `tx_rollback` автоматически расшифровывает и восстанавливает снимок.
+ 
+ Ручное управление резервными копиями (список, создание, проверка целостности, откат) доступно через **Пункт 3 → 6**.
++
++Начиная с **v1.0.0-rc9**, каждый снимок включает все управляемые `systemd`-юниты, скрипты `/usr/local/libexec/*` и дедуплицированные бинарники стека в локальном CAS-хранилище `/var/lib/omega-proxy/bin-store/` (с фиксацией версий и SHA-256 в `manifest.json` и автоматической сборкой мусора при ротации). При откате и ручном восстановлении автоматически очищаются лишние drop-in файлы, воссоздаются удалённые системные пользователи (`mita`, `trusttunnel`, `telemt-mtproto`), выравниваются права/владельцы файлов, атомарно восстанавливаются бинарники, выполняется `systemctl daemon-reload`, включение автозапуска и перезапуск активных служб.
 diff --git a/docs/PROTOCOLS.md b/docs/PROTOCOLS.md
-index 871cef1..cd7ba5c 100644
+index 871cef1..f33da84 100644
 --- a/docs/PROTOCOLS.md
 +++ b/docs/PROTOCOLS.md
-@@ -14,6 +14,7 @@
+@@ -14,13 +14,14 @@
  | **TeleMT Web Proxy** | Прокси для Telegram | TCP 443 (Caddy → `tproxy-server` → `telemt`) | Опциональный | Ссылка `tg://webproxy`, выход через внутренний SOCKS5 Xray |
  | **TeleMT MTProto** | MTProto для Telegram | Выделенный TCP-порт | Опциональный | Fake-TLS (`ee`-секрет), Self-SNI-Steal, независим от Web Proxy |
  | **Mieru (`mita`)** | Мультитранспортный прокси | Выделенные диапазоны TCP/UDP | Опциональный | Режим выхода `direct` или `xray_socks5`, экспорт `mierus://` |
@@ -925,19 +954,37 @@ index 871cef1..cd7ba5c 100644
  
  ## 2. Совместимые клиенты и форматы выдачи на портале
  
+ После завершения Пункта 2 все активные конфигурации публикуются на защищённом портале `https://<portal-domain>/`:
+ 
+ - **HAPP:** единая JSON-подписка `/sub/happ/<token>` (VLESS XHTTP, VLESS gRPC, Hysteria 2, NaiveProxy при включении).
+-- **Karing:** Base64-подписка `/sub/<token>` (включая именованные URI `mierus://` при активном Mieru).
++- **Karing:** Clash/Mihomo YAML-подписка `/sub/<token>` (все активные узлы стека: VLESS XHTTP, VLESS gRPC, Hysteria 2, NaiveProxy, Mieru TCP/UDP и TrustTunnel; legacy Base64 доступен по `/sub/<token>?format=base64`).
+ - **AmneziaVPN / AmneziaWG:** экспорт в форматах `vpn://` и `.conf` (с очисткой и валидацией параметра `I1`).
+ - **Telegram:** прямые ссылки `tg://webproxy` (для TeleMT Web Proxy) и `tg://proxy` (для TeleMT MTProto).
+ 
 @@ -28,4 +29,5 @@
  
  - [Техническое руководство по Mieru](MIERU.md)
  - [Техническое руководство по TeleMT MTProto](TELEMT_MTPROTO.md)
 +- [Техническое руководство по TrustTunnel](TRUSTTUNNEL.md)
  - [Динамический загрузчик модулей](LOADER.md)
+diff --git a/docs/TELEMT_MTPROTO.md b/docs/TELEMT_MTPROTO.md
+index 0fa1c9a..c0e12f6 100644
+--- a/docs/TELEMT_MTPROTO.md
++++ b/docs/TELEMT_MTPROTO.md
+@@ -1,4 +1,4 @@
+-# TeleMT Standalone MTProto Proxy в Omega_Proxy (v1.0.0-rc5)
++# TeleMT Standalone MTProto Proxy в Omega_Proxy (v1.0.0-rc9)
+ 
+ ## Назначение и изоляция
+ 
 diff --git a/docs/TRUSTTUNNEL.md b/docs/TRUSTTUNNEL.md
 new file mode 100644
-index 0000000..da9ead1
+index 0000000..b4d8510
 --- /dev/null
 +++ b/docs/TRUSTTUNNEL.md
 @@ -0,0 +1,37 @@
-+# Техническое руководство по TrustTunnel
++# Техническое руководство по TrustTunnel (v1.0.0-rc9)
 +
 +[Назад к README (RU)](../README.md) | [Back to README (EN)](../README.en.md)
 +
@@ -974,6 +1021,25 @@ index 0000000..da9ead1
 +sudo ss -tulnp | grep trusttunnel_end
 +sudo nft -n list chain inet omega_filter input
 +```
+diff --git a/docs/VLESS_GRPC.md b/docs/VLESS_GRPC.md
+index 8907823..4ff7b4b 100644
+--- a/docs/VLESS_GRPC.md
++++ b/docs/VLESS_GRPC.md
+@@ -1,4 +1,4 @@
+-# VLESS gRPC в Omega_Proxy (v1.0.0-rc5)
++# VLESS gRPC в Omega_Proxy (v1.0.0-rc9)
+ 
+ ## 1. Архитектура совместной работы XHTTP и gRPC
+ 
+@@ -20,7 +20,7 @@
+ 
+ - **Портал конфигураций:** отображается в разделе **XRAY** отдельной карточкой **VLESS gRPC** с кнопкой копирования URI и QR-кодом `/api/qr/vless-grpc`.
+ - **Подписка HAPP (JSON):** добавлен профиль **Omega VLESS gRPC** (`network: "grpc"`, `multiMode: false`, `alpn: ["h2"]`) с едиными правилами маршрутизации.
+-- **Подписка Karing (Base64):** добавлена запись `#Omega-VLESS-gRPC` с сохранением `#Omega-VLESS-XHTTP`, `#Omega-Hysteria2`, NaiveProxy и Mieru.
++- **Подписка Karing (Clash/Mihomo YAML):** добавлен профиль `Omega-VLESS-gRPC` с сохранением `Omega-VLESS-XHTTP`, `Omega-Hysteria2`, NaiveProxy, Mieru и TrustTunnel (`/sub/<token>`, legacy Base64 доступен по `/sub/<token>?format=base64`).
+ - **Ротация ключей:** `Пункт 3 -> 3 -> 2` (или полная ротация `8`) ротирует одновременно UUID, `xhttp.path`, `grpc.service_name` и ключи ML-KEM с синхронизацией Caddy, Xray и портала.
+ 
+ ## 3. Диагностика
 diff --git a/modules/maintenance.sh b/modules/maintenance.sh
 index a37bd10..88cb1d2 100644
 --- a/modules/maintenance.sh

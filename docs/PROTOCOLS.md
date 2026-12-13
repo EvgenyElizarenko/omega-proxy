@@ -21,7 +21,7 @@
 После завершения Пункта 2 все активные конфигурации публикуются на защищённом портале `https://<portal-domain>/`:
 
 - **HAPP:** единая JSON-подписка `/sub/happ/<token>` (VLESS XHTTP, VLESS gRPC, Hysteria 2, NaiveProxy при включении).
-- **Karing:** Base64-подписка `/sub/<token>` (включая именованные URI `mierus://` при активном Mieru).
+- **Karing:** Clash/Mihomo YAML-подписка `/sub/<token>` (все активные узлы стека: VLESS XHTTP, VLESS gRPC, Hysteria 2, NaiveProxy, Mieru TCP/UDP и TrustTunnel; legacy Base64 доступен по `/sub/<token>?format=base64`).
 - **AmneziaVPN / AmneziaWG:** экспорт в форматах `vpn://` и `.conf` (с очисткой и валидацией параметра `I1`).
 - **Telegram:** прямые ссылки `tg://webproxy` (для TeleMT Web Proxy) и `tg://proxy` (для TeleMT MTProto).
 

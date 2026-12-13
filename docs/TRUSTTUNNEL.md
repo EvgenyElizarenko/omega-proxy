@@ -1,4 +1,4 @@
-# Техническое руководство по TrustTunnel
+# Техническое руководство по TrustTunnel (v1.0.0-rc9)
 
 [Назад к README (RU)](../README.md) | [Back to README (EN)](../README.en.md)
 
