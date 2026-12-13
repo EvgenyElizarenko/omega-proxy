@@ -837,6 +837,21 @@ trusttunnel_status() {
     fi
 }
 
+_trusttunnel_wait_ready() {
+    local port="$1"
+    local attempts="${2:-20}"
+    local i
+    for ((i = 0; i < attempts; i++)); do
+        if systemctl is-active --quiet trusttunnel.service \
+            && ss -tlnH 2>/dev/null | grep -Eq "(:|\])${port}[[:space:]]" \
+            && ss -ulnH 2>/dev/null | grep -Eq "(:|\])${port}[[:space:]]"; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
 trusttunnel_update() {
     if [[ ! -f "$OMEGA_TRUSTTUNNEL_UNIT" || ! -f "$OMEGA_TRUSTTUNNEL_CONF" ]]; then
         log_warning "trusttunnel" "TrustTunnel не установлен — сначала выполните установку."
@@ -858,7 +873,7 @@ trusttunnel_update() {
         return 1
     fi
 
-    if ! systemctl restart trusttunnel.service || ! tx_verify_tcp_port "$tt_port" || ! tx_verify_udp_port "$tt_port"; then
+    if ! systemctl restart trusttunnel.service || ! _trusttunnel_wait_ready "$tt_port" 20; then
         [[ -s "$bak_bin" ]] && install -m 0755 -o root -g root "$bak_bin" "$OMEGA_TRUSTTUNNEL_BIN"
         rm -f "$bak_bin"
         systemctl restart trusttunnel.service 2>/dev/null || true

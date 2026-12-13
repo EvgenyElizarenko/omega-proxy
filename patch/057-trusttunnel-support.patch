@@ -1375,10 +1375,10 @@ index 91d19f4..67712d7 100644
                  ;;
 diff --git a/modules/trusttunnel.sh b/modules/trusttunnel.sh
 new file mode 100644
-index 0000000..21e0d92
+index 0000000..26ee372
 --- /dev/null
 +++ b/modules/trusttunnel.sh
-@@ -0,0 +1,1053 @@
+@@ -0,0 +1,1068 @@
 +#!/usr/bin/env bash
 +# Omega_Proxy — изолированный модуль TrustTunnel (официальный TrustTunnel/TrustTunnel, Rust)
 +# Транспорт: HTTP/3 (QUIC, UDP) + HTTP/2 (TLS 1.2+, TCP) на выделенном порту (по умолчанию 10443)
@@ -2218,6 +2218,21 @@ index 0000000..21e0d92
 +    fi
 +}
 +
++_trusttunnel_wait_ready() {
++    local port="$1"
++    local attempts="${2:-20}"
++    local i
++    for ((i = 0; i < attempts; i++)); do
++        if systemctl is-active --quiet trusttunnel.service \
++            && ss -tlnH 2>/dev/null | grep -Eq "(:|\])${port}[[:space:]]" \
++            && ss -ulnH 2>/dev/null | grep -Eq "(:|\])${port}[[:space:]]"; then
++            return 0
++        fi
++        sleep 0.5
++    done
++    return 1
++}
++
 +trusttunnel_update() {
 +    if [[ ! -f "$OMEGA_TRUSTTUNNEL_UNIT" || ! -f "$OMEGA_TRUSTTUNNEL_CONF" ]]; then
 +        log_warning "trusttunnel" "TrustTunnel не установлен — сначала выполните установку."
@@ -2239,7 +2254,7 @@ index 0000000..21e0d92
 +        return 1
 +    fi
 +
-+    if ! systemctl restart trusttunnel.service || ! tx_verify_tcp_port "$tt_port" || ! tx_verify_udp_port "$tt_port"; then
++    if ! systemctl restart trusttunnel.service || ! _trusttunnel_wait_ready "$tt_port" 20; then
 +        [[ -s "$bak_bin" ]] && install -m 0755 -o root -g root "$bak_bin" "$OMEGA_TRUSTTUNNEL_BIN"
 +        rm -f "$bak_bin"
 +        systemctl restart trusttunnel.service 2>/dev/null || true
@@ -2433,7 +2448,7 @@ index 0000000..21e0d92
 +    done
 +}
 diff --git a/omega-proxy.sh b/omega-proxy.sh
-index 08bb3ee..e4e0b67 100755
+index 08bb3ee..2c1d38f 100755
 --- a/omega-proxy.sh
 +++ b/omega-proxy.sh
 @@ -10,10 +10,10 @@ unset HISTFILE
@@ -2487,7 +2502,7 @@ index 08bb3ee..e4e0b67 100755
 +    ["modules/reinstall.sh"]="da6740557473a5a6eea996d86a27d2620d505793a9a5ae5f6de1ff378cb64ead"
      ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
      ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"
-+    ["modules/trusttunnel.sh"]="288b3f25ed95b5190f014c67fc2540546125dcca2cceecaf4a12d6c94c1c6ed6"
++    ["modules/trusttunnel.sh"]="3ad7ae6f4efb8388a96658c735293badf57698f3c4d25ca5d637bc354c81094e"
      ["modules/xray.sh"]="b5ee444972fcee19220afeb3bf33ea13daf8ae4aa6a04d712400a7c01252ad42"
  )
  # END_OMEGA_MANIFEST
