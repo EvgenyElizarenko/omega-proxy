@@ -94,7 +94,7 @@ index c4f75c9..ff94f34 100644
      chmod 0750 "$OMEGA_ACME_RENEW_SCRIPT"
      chown root:root "$OMEGA_ACME_RENEW_SCRIPT"
 diff --git a/core/backup.sh b/core/backup.sh
-index eba150f..06dd40c 100644
+index eba150f..e9597b6 100644
 --- a/core/backup.sh
 +++ b/core/backup.sh
 @@ -1,5 +1,7 @@
@@ -414,22 +414,21 @@ index eba150f..06dd40c 100644
      log_success "backup" "Целостность и расшифровка резервной копии '${backup_id}' подтверждены."
      return 0
  }
-@@ -193,15 +451,21 @@ backup_restore() {
-     log_info "backup" "Восстановление из резервной копии '${backup_id}'${subset_path:+ (компонент: ${subset_path})}..."
-     if [[ -n "$subset_path" ]]; then
-         local clean_sub="${subset_path#/}"
--        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar -xzpf - -C / "$clean_sub"; then
-+        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar --unlink-first -xzpf - -C / "$clean_sub"; then
-             log_error "backup" "Ошибка восстановления компонента '${clean_sub}' из '${backup_id}'."
+@@ -198,10 +456,22 @@ backup_restore() {
              return 1
          fi
      else
--        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar -xzpf - -C /; then
 +        _backup_ensure_restore_users "${dir}/backup.tar.gz.age"
-+        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar --unlink-first -xzpf - -C /; then
+         if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar -xzpf - -C /; then
              log_error "backup" "Ошибка полного восстановления из '${backup_id}'."
              return 1
          fi
++        local mita_u="${OMEGA_MIERU_USER:-mita}"
++        local mita_dir="${OMEGA_MIERU_ETC_DIR:-/etc/mita}"
++        if [[ -d "$mita_dir" ]] && id -u "$mita_u" >/dev/null 2>&1; then
++            chown "root:${mita_u}" "$mita_dir" 2>/dev/null || true
++            find "$mita_dir" -maxdepth 1 -type f -exec chown "${mita_u}:${mita_u}" {} + 2>/dev/null || true
++        fi
 +        if ! _backup_restore_binaries "${dir}/manifest.json"; then
 +            log_error "backup" "Ошибка восстановления бинарников из CAS-хранилища для '${backup_id}'."
 +            return 1
@@ -438,7 +437,7 @@ index eba150f..06dd40c 100644
      fi
  
      log_success "backup" "Восстановление из резервной копии '${backup_id}' завершено."
-@@ -222,16 +486,16 @@ backup_rotate() {
+@@ -222,16 +492,16 @@ backup_rotate() {
      done < <(find "$OMEGA_BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d | sort)
  
      local total="${#auto_dirs[@]}"
@@ -1081,6 +1080,19 @@ index a37bd10..1950a01 100644
          esac
      done
  }
+diff --git a/modules/mieru.sh b/modules/mieru.sh
+index ff9ab7b..76ac224 100644
+--- a/modules/mieru.sh
++++ b/modules/mieru.sh
+@@ -31,6 +31,8 @@ _mieru_ensure_user_and_dirs() {
+     mkdir -p "$OMEGA_MIERU_ETC_DIR"
+     chown "root:${OMEGA_MIERU_USER}" "$OMEGA_MIERU_ETC_DIR"
+     chmod 0770 "$OMEGA_MIERU_ETC_DIR"
++    find "$OMEGA_MIERU_ETC_DIR" -maxdepth 1 -type f \
++        -exec chown "${OMEGA_MIERU_USER}:${OMEGA_MIERU_USER}" {} + 2>/dev/null || true
+ }
+ 
+ _mieru_check_time_sync() {
 diff --git a/modules/migrate.sh b/modules/migrate.sh
 index 232d1d7..a4e822f 100644
 --- a/modules/migrate.sh
@@ -1651,7 +1663,7 @@ index 8b6936f..f6dc308 100644
      fi
  
 diff --git a/modules/reinstall.sh b/modules/reinstall.sh
-index 91d19f4..67712d7 100644
+index 91d19f4..7fde57f 100644
 --- a/modules/reinstall.sh
 +++ b/modules/reinstall.sh
 @@ -10,7 +10,7 @@ _reinstall_clean_dir_contents() {
@@ -1688,7 +1700,20 @@ index 91d19f4..67712d7 100644
      if ! decoys_install_and_configure "$force_theme"; then
          _reinstall_offer_rollback "$bak_id" "Единое оформление сайтов (Decoys)"
          return 1
-@@ -262,6 +273,8 @@ _reinstall_mode_full_scratch() {
+@@ -192,6 +203,12 @@ _reinstall_mode_fresh_keys() {
+     rm -f "${OMEGA_TELEMT_ETC_DIR}/telemt.toml"
+     _reinstall_clean_dir_contents "$OMEGA_TPROXY_ETC_DIR"
+     _reinstall_clean_dir_contents "$OMEGA_PORTAL_ETC_DIR"
++    rm -f "${OMEGA_MIERU_ETC_DIR:-/etc/mita}/server.conf.pb" "${OMEGA_MIERU_ETC_DIR:-/etc/mita}/metrics.pb"
++    rm -f "${OMEGA_TELEMT_MTPROTO_CONF:-/etc/telemt-mtproto/config.toml}"
++    rm -f "${OMEGA_TRUSTTUNNEL_CONF:-/etc/trusttunnel/vpn.toml}" \
++          "${OMEGA_TRUSTTUNNEL_HOSTS:-/etc/trusttunnel/hosts.toml}" \
++          "${OMEGA_TRUSTTUNNEL_CREDS:-/etc/trusttunnel/credentials.toml}" \
++          "${OMEGA_TRUSTTUNNEL_RULES:-/etc/trusttunnel/rules.toml}"
+     _reinstall_clean_dir_contents "$OMEGA_WWW_DIR"
+ 
+     state_update_jq '
+@@ -262,6 +279,8 @@ _reinstall_mode_full_scratch() {
      rm -f "$OMEGA_AWG_CONF"
      rm -f "${OMEGA_TELEMT_ETC_DIR}/telemt.toml"
      _reinstall_clean_dir_contents "$OMEGA_TPROXY_ETC_DIR"
@@ -1697,7 +1722,7 @@ index 91d19f4..67712d7 100644
      _reinstall_clean_dir_contents "$OMEGA_PORTAL_ETC_DIR"
      _reinstall_clean_dir_contents "$OMEGA_WWW_DIR"
  
-@@ -283,7 +296,7 @@ _reinstall_mode_full_scratch() {
+@@ -283,7 +302,7 @@ _reinstall_mode_full_scratch() {
          .proxy.installed = false
          | .proxy.status = "reinstalling"
          | .proxy.components = {}
@@ -1706,7 +1731,7 @@ index 91d19f4..67712d7 100644
      '
  
      if [[ "$rebuild_bins" -eq 1 ]]; then
-@@ -326,6 +339,9 @@ _reinstall_require_enabled_stack() {
+@@ -326,6 +345,9 @@ _reinstall_require_enabled_stack() {
      if protocols_is_enabled mieru || [[ -x "${OMEGA_MIERU_BIN:-/usr/local/bin/mita}" ]]; then
          mods+=("modules/mieru.sh")
      fi
@@ -1716,7 +1741,7 @@ index 91d19f4..67712d7 100644
      _reinstall_require_modules "${mods[@]}"
  }
  
-@@ -343,9 +359,10 @@ _reinstall_mode_component() {
+@@ -343,9 +365,10 @@ _reinstall_mode_component() {
          printf '  6. Портал авторизации и конфигов (omega-portal + Fail2ban)\n'
          printf '  7. Mieru (TCP/UDP, DIRECT или Xray SOCKS5)\n'
          printf '  8. TeleMT MTProto (Fake-TLS ee + Self-SNI-Steal)\n'
@@ -1728,7 +1753,7 @@ index 91d19f4..67712d7 100644
          IFS= read -r c_choice || return 0
  
          case "$c_choice" in
-@@ -463,11 +480,22 @@ _reinstall_mode_component() {
+@@ -463,11 +486,22 @@ _reinstall_mode_component() {
                  fi
                  ui_pause
                  ;;
@@ -1752,7 +1777,7 @@ index 91d19f4..67712d7 100644
                  ;;
          esac
      done
-@@ -496,7 +524,7 @@ reinstall_menu_run() {
+@@ -496,7 +530,7 @@ reinstall_menu_run() {
                  _reinstall_require_modules \
                      "modules/caddy.sh" "modules/xray.sh" "modules/amneziawg.sh" \
                      "modules/telemt.sh" "modules/telemt_mtproto.sh" "modules/mieru.sh" \
@@ -2836,7 +2861,7 @@ index 0000000..d1498a4
 +    done
 +}
 diff --git a/omega-proxy.sh b/omega-proxy.sh
-index 08bb3ee..fc848ce 100755
+index 08bb3ee..35687e6 100755
 --- a/omega-proxy.sh
 +++ b/omega-proxy.sh
 @@ -10,10 +10,10 @@ unset HISTFILE
@@ -2860,7 +2885,7 @@ index 08bb3ee..fc848ce 100755
 -    ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
 -    ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
 +    ["core/acme.sh"]="8407deadd5f3bf9711b0df34a5498e01ce8876da3f32299c56dea9710ce2d75c"
-+    ["core/backup.sh"]="1a17df9a5671c9c2901ef0f97b97fb1d5faa5b4d22efe51e1950fcd965caf36e"
++    ["core/backup.sh"]="8ea5477c188fccf6011f99c9be2336053cf38bf3acb04ed6a55ea50021c5b1a3"
      ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
 -    ["core/constants.sh"]="750b6e8eb3311b4b89955858a21de0d8e3cce0942dfed02fb4200ace5491eaeb"
 -    ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
@@ -2881,14 +2906,15 @@ index 08bb3ee..fc848ce 100755
      ["modules/decoys.sh"]="cb4f7d7db69215b12e2f215445a7345601f0b96752b53db3af5b4625101f6b98"
      ["modules/init_server.sh"]="9027128254663ac9a57199529e8991e25f61b3722349df067c88f405e53ccd45"
 -    ["modules/maintenance.sh"]="f04872f1bcda883f2cbc15d9b6ceb67056105b285d5a40fb7034753583c2af56"
-+    ["modules/maintenance.sh"]="2a7ee54ec801f6e45a6d4c2371fd16b148460b643820288c8086193a27e0336c"
-     ["modules/mieru.sh"]="9d4e0060a72a1b5be3a0ebaa6ee5f9611aa56dd344dc1b1c0e6ee5db91591da2"
+-    ["modules/mieru.sh"]="9d4e0060a72a1b5be3a0ebaa6ee5f9611aa56dd344dc1b1c0e6ee5db91591da2"
 -    ["modules/migrate.sh"]="30727d53aaeaf36af15d939341b7e723d0e387c15089e39819c32bc14303f547"
 -    ["modules/portal.sh"]="5a12c603e0be3c0073a29f792593a446fe135550ea0592119a49b26ef3415fa1"
 -    ["modules/reinstall.sh"]="ec104e8186e33d99df8627b9c5d252bd8c4547e45b0b6ac07cb33832e64e1dc6"
++    ["modules/maintenance.sh"]="2a7ee54ec801f6e45a6d4c2371fd16b148460b643820288c8086193a27e0336c"
++    ["modules/mieru.sh"]="5cf2ec787ed5d5cd0bc6cb2ae84f27a298fc71040fb1cd97caf7c7fe82b6b915"
 +    ["modules/migrate.sh"]="e1cc0121b360cdd55cb4f784d8a8ddc90573b10b080ae71a40e2332dac3d2d04"
 +    ["modules/portal.sh"]="26c157e1068a8e7ca576e34252eae296e5a22b44f500269e1db1e2951c195754"
-+    ["modules/reinstall.sh"]="da6740557473a5a6eea996d86a27d2620d505793a9a5ae5f6de1ff378cb64ead"
++    ["modules/reinstall.sh"]="d90f873290c647a2bac357756cd4a28d228ffaf65b7013d911d017fd73f52fb8"
      ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
      ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"
 +    ["modules/trusttunnel.sh"]="466800711592a66c9ae599d29508f08114e9ee5ea55dea9fd5bb66a4c83703ec"

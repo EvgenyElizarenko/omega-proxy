@@ -31,6 +31,8 @@ _mieru_ensure_user_and_dirs() {
     mkdir -p "$OMEGA_MIERU_ETC_DIR"
     chown "root:${OMEGA_MIERU_USER}" "$OMEGA_MIERU_ETC_DIR"
     chmod 0770 "$OMEGA_MIERU_ETC_DIR"
+    find "$OMEGA_MIERU_ETC_DIR" -maxdepth 1 -type f \
+        -exec chown "${OMEGA_MIERU_USER}:${OMEGA_MIERU_USER}" {} + 2>/dev/null || true
 }
 
 _mieru_check_time_sync() {

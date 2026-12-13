@@ -203,6 +203,12 @@ _reinstall_mode_fresh_keys() {
     rm -f "${OMEGA_TELEMT_ETC_DIR}/telemt.toml"
     _reinstall_clean_dir_contents "$OMEGA_TPROXY_ETC_DIR"
     _reinstall_clean_dir_contents "$OMEGA_PORTAL_ETC_DIR"
+    rm -f "${OMEGA_MIERU_ETC_DIR:-/etc/mita}/server.conf.pb" "${OMEGA_MIERU_ETC_DIR:-/etc/mita}/metrics.pb"
+    rm -f "${OMEGA_TELEMT_MTPROTO_CONF:-/etc/telemt-mtproto/config.toml}"
+    rm -f "${OMEGA_TRUSTTUNNEL_CONF:-/etc/trusttunnel/vpn.toml}" \
+          "${OMEGA_TRUSTTUNNEL_HOSTS:-/etc/trusttunnel/hosts.toml}" \
+          "${OMEGA_TRUSTTUNNEL_CREDS:-/etc/trusttunnel/credentials.toml}" \
+          "${OMEGA_TRUSTTUNNEL_RULES:-/etc/trusttunnel/rules.toml}"
     _reinstall_clean_dir_contents "$OMEGA_WWW_DIR"
 
     state_update_jq '

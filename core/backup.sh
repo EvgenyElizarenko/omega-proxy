@@ -451,15 +451,21 @@ backup_restore() {
     log_info "backup" "Восстановление из резервной копии '${backup_id}'${subset_path:+ (компонент: ${subset_path})}..."
     if [[ -n "$subset_path" ]]; then
         local clean_sub="${subset_path#/}"
-        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar --unlink-first -xzpf - -C / "$clean_sub"; then
+        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar -xzpf - -C / "$clean_sub"; then
             log_error "backup" "Ошибка восстановления компонента '${clean_sub}' из '${backup_id}'."
             return 1
         fi
     else
         _backup_ensure_restore_users "${dir}/backup.tar.gz.age"
-        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar --unlink-first -xzpf - -C /; then
+        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar -xzpf - -C /; then
             log_error "backup" "Ошибка полного восстановления из '${backup_id}'."
             return 1
+        fi
+        local mita_u="${OMEGA_MIERU_USER:-mita}"
+        local mita_dir="${OMEGA_MIERU_ETC_DIR:-/etc/mita}"
+        if [[ -d "$mita_dir" ]] && id -u "$mita_u" >/dev/null 2>&1; then
+            chown "root:${mita_u}" "$mita_dir" 2>/dev/null || true
+            find "$mita_dir" -maxdepth 1 -type f -exec chown "${mita_u}:${mita_u}" {} + 2>/dev/null || true
         fi
         if ! _backup_restore_binaries "${dir}/manifest.json"; then
             log_error "backup" "Ошибка восстановления бинарников из CAS-хранилища для '${backup_id}'."
