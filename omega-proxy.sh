@@ -23,7 +23,7 @@ readonly OMEGA_FETCH_MIN_FREE_KB="${OMEGA_FETCH_MIN_FREE_KB:-5120}"
 # BEGIN_OMEGA_MANIFEST
 declare -rA _OMEGA_MANIFEST_SHA256=(
     ["core/acme.sh"]="8407deadd5f3bf9711b0df34a5498e01ce8876da3f32299c56dea9710ce2d75c"
-    ["core/backup.sh"]="960b06e971bce4ed20a00f23fa74ba6e6c8ab2b84053bbd135efa32bd2f8a2e6"
+    ["core/backup.sh"]="9b24ff1f0e531b02230813d5a53d8eac786131b7563638353db8a2edbf965da4"
     ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
     ["core/constants.sh"]="9c5c8ac9c1c2cf07424772747553c14d2cbb30aa2ffca074658f564b82d90c1b"
     ["core/domains.sh"]="4a1b2900573d8368420e5ccdd1528725245d90c341f735867bcfda1507e7063a"

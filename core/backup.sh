@@ -195,7 +195,13 @@ _backup_restore_binaries() {
             return 1
         fi
         dst_dir="$(dirname "$b_path")"
-        mkdir -p "$dst_dir"
+        ( umask 022 && mkdir -p "$dst_dir" )
+        if [[ "$b_path" == /opt/* ]]; then
+            local opt_root
+            opt_root="/opt/$(printf '%s' "${b_path#/opt/}" | cut -d/ -f1)"
+            [[ -d "$opt_root" ]] && chmod 0755 "$opt_root" 2>/dev/null || true
+            chmod 0755 "$dst_dir" 2>/dev/null || true
+        fi
         tmp_bin="$(mktemp "${dst_dir}/.omega-bin-restore.XXXXXX")" || return 1
         if ! cp -f "$src_blob" "$tmp_bin"; then
             rm -f "$tmp_bin"
@@ -301,16 +307,28 @@ _backup_normalize_restored_ownership() {
     local tt_u="${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}"
     local tt_etc="${OMEGA_TRUSTTUNNEL_ETC_DIR:-/etc/trusttunnel}"
     local tt_cert="${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
+    local tt_var
+    tt_var="$(dirname "$tt_cert")"
     if id -u "$tt_u" >/dev/null 2>&1; then
         [[ -d "$tt_etc" ]] && chown -R "root:${tt_u}" "$tt_etc" 2>/dev/null || true
+        if [[ -d "$tt_var" ]]; then
+            chown "root:${tt_u}" "$tt_var" 2>/dev/null || true
+            chmod 0750 "$tt_var" 2>/dev/null || true
+        fi
         [[ -d "$tt_cert" ]] && chown -R "root:${tt_u}" "$tt_cert" 2>/dev/null || true
     fi
 
     local mtp_u="${OMEGA_TELEMT_MTPROTO_USER:-telemt-mtproto}"
     local mtp_etc="${OMEGA_TELEMT_MTPROTO_ETC_DIR:-/etc/telemt-mtproto}"
     local mtp_tls="${OMEGA_TELEMT_MTPROTO_TLSFRONT_DIR:-/var/lib/telemt-mtproto/tlsfront}"
+    local mtp_var
+    mtp_var="$(dirname "$mtp_tls")"
     if id -u "$mtp_u" >/dev/null 2>&1; then
         [[ -d "$mtp_etc" ]] && chown -R "root:${mtp_u}" "$mtp_etc" 2>/dev/null || true
+        if [[ -d "$mtp_var" ]]; then
+            chown "root:${mtp_u}" "$mtp_var" 2>/dev/null || true
+            chmod 0750 "$mtp_var" 2>/dev/null || true
+        fi
         [[ -d "$mtp_tls" ]] && chown -R "${mtp_u}:${mtp_u}" "$mtp_tls" 2>/dev/null || true
     fi
 }
