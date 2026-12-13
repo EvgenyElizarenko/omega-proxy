@@ -136,18 +136,27 @@ _trusttunnel_set_config_enabled() {
     tmp="$(mktemp "${OMEGA_ETC_DIR}/.config.XXXXXX")" || return 1
     chmod 0640 "$tmp"
 
-    jq \
+    if ! jq \
         --arg now "$now" \
         --argjson en "$flag" \
         --arg dom "$tt_domain" \
         '.updated_at = $now
         | .protocols = ((.protocols // {}) + {trusttunnel: $en})
         | (if $en and ($dom != "") then .domains.roles.trusttunnel = $dom
-           elif (not $en) then del(.domains.roles.trusttunnel)
+           elif ($en | not) then del(.domains.roles.trusttunnel)
            else . end)' \
-        "$OMEGA_CONFIG_FILE" > "$tmp"
+        "$OMEGA_CONFIG_FILE" > "$tmp"; then
+        rm -f "$tmp"
+        log_error "trusttunnel" "Ошибка обновления ${OMEGA_CONFIG_FILE} (jq)."
+        return 1
+    fi
 
-    jq empty "$tmp"
+    if [[ ! -s "$tmp" ]] || ! jq -e 'type == "object" and .domains != null' "$tmp" >/dev/null 2>&1; then
+        rm -f "$tmp"
+        log_error "trusttunnel" "Валидация обновлённого ${OMEGA_CONFIG_FILE} не пройдена — исходный файл сохранён."
+        return 1
+    fi
+
     chown "root:${admin_group}" "$tmp" 2>/dev/null || chown root:root "$tmp"
     chmod 0640 "$tmp"
     mv -f "$tmp" "$OMEGA_CONFIG_FILE"
@@ -248,17 +257,17 @@ _trusttunnel_resolve_domain_and_sync_certs() {
         return 1
     fi
 
-    _trusttunnel_ensure_user_and_dirs
-    install -m 0640 -o root -g "$OMEGA_TRUSTTUNNEL_USER" "$src_crt" "${OMEGA_TRUSTTUNNEL_CERT_DIR}/fullchain.pem"
-    install -m 0640 -o root -g "$OMEGA_TRUSTTUNNEL_USER" "$src_key" "${OMEGA_TRUSTTUNNEL_CERT_DIR}/privkey.pem"
+    _trusttunnel_ensure_user_and_dirs || return 1
+    install -m 0640 -o root -g "$OMEGA_TRUSTTUNNEL_USER" "$src_crt" "${OMEGA_TRUSTTUNNEL_CERT_DIR}/fullchain.pem" || return 1
+    install -m 0640 -o root -g "$OMEGA_TRUSTTUNNEL_USER" "$src_key" "${OMEGA_TRUSTTUNNEL_CERT_DIR}/privkey.pem" || return 1
 
     secrets_update_jq '.trusttunnel = ((.trusttunnel // {}) + {hostname: $h, cert_mode: $m})' \
-        --arg h "$effective_host" --arg m "$acme_mode"
+        --arg h "$effective_host" --arg m "$acme_mode" || return 1
 
     if [[ "$acme_mode" == "dns01" ]]; then
-        _trusttunnel_set_config_enabled true "$effective_host"
+        _trusttunnel_set_config_enabled true "$effective_host" || return 1
     else
-        _trusttunnel_set_config_enabled true ""
+        _trusttunnel_set_config_enabled true "" || return 1
     fi
 
     log_success "trusttunnel" "TLS-сертификат синхронизирован в ${OMEGA_TRUSTTUNNEL_CERT_DIR} (SNI: ${effective_host})."
@@ -971,7 +980,10 @@ trusttunnel_uninstall() {
 
     rm -rf "$OMEGA_TRUSTTUNNEL_OPT_DIR" "$OMEGA_TRUSTTUNNEL_ETC_DIR" "$OMEGA_TRUSTTUNNEL_VAR_DIR"
 
-    _trusttunnel_set_config_enabled false ""
+    _trusttunnel_set_config_enabled false "" || {
+        tx_rollback "Не удалось обновить ${OMEGA_CONFIG_FILE} при удалении TrustTunnel"
+        return 1
+    }
     state_update_jq '.proxy.components.trusttunnel = "disabled" | del(.components.trusttunnel)'
 
     tx_commit

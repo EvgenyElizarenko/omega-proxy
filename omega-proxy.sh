@@ -45,7 +45,7 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
     ["modules/reinstall.sh"]="da6740557473a5a6eea996d86a27d2620d505793a9a5ae5f6de1ff378cb64ead"
     ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
     ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"
-    ["modules/trusttunnel.sh"]="4d0eb2c24478e06745981389e293a01b8e853164113f76446b433924cc425b47"
+    ["modules/trusttunnel.sh"]="fca0a9d5249b8e8c32a2d09f74a31f365137e48fdd7117ebd1df9369deec75a5"
     ["modules/xray.sh"]="b5ee444972fcee19220afeb3bf33ea13daf8ae4aa6a04d712400a7c01252ad42"
 )
 # END_OMEGA_MANIFEST
