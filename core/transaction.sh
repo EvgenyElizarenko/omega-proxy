@@ -71,12 +71,21 @@ tx_rollback() {
             rb_status="ОШИБКА ВОССТАНОВЛЕНИЯ из снимка ${bak}"
         else
             systemctl daemon-reload 2>/dev/null || true
-            local svc
-            for svc in "${svcs[@]}"; do
-                if systemctl list-unit-files "${svc}.service" >/dev/null 2>&1; then
-                    systemctl restart "${svc}.service" 2>/dev/null || true
+            if (( ${#svcs[@]} > 0 )); then
+                local svc unit
+                for svc in "${svcs[@]}"; do
+                    unit="${svc%.service}.service"
+                    if systemctl cat "$unit" >/dev/null 2>&1; then
+                        systemctl enable "$unit" >/dev/null 2>&1 || true
+                        systemctl restart "$unit" 2>/dev/null || true
+                    fi
+                done
+                if systemctl cat nftables.service >/dev/null 2>&1; then
+                    systemctl restart nftables.service 2>/dev/null || true
                 fi
-            done
+            elif declare -F backup_restart_restored_services >/dev/null 2>&1; then
+                backup_restart_restored_services
+            fi
         fi
     else
         rb_status="Снимок отсутствовал — очищен только staging"

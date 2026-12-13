@@ -94,20 +94,307 @@ index c4f75c9..ff94f34 100644
      chmod 0750 "$OMEGA_ACME_RENEW_SCRIPT"
      chown root:root "$OMEGA_ACME_RENEW_SCRIPT"
 diff --git a/core/backup.sh b/core/backup.sh
-index eba150f..c810f4f 100644
+index eba150f..06dd40c 100644
 --- a/core/backup.sh
 +++ b/core/backup.sh
-@@ -48,6 +48,9 @@ _backup_collect_paths() {
+@@ -1,5 +1,7 @@
+ #!/usr/bin/env bash
+-# Omega_Proxy — централизованная система шифрованного резервного копирования (tar.gz + age + SHA-256)
++# Omega_Proxy — централизованная система шифрованного резервного копирования (tar.gz + age + SHA-256 + CAS bin-store)
++
++: "${OMEGA_BIN_STORE_DIR:=/var/lib/omega-proxy/bin-store}"
+ 
+ backup_init_key() {
+     mkdir -p "$OMEGA_KEYS_DIR" "$OMEGA_BACKUP_DIR"
+@@ -32,6 +34,7 @@ _backup_collect_paths() {
+         "etc/omega-proxy/config.json"
+         "etc/omega-proxy/secrets"
+         "etc/omega-proxy/portal"
++        "etc/omega-portal"
+         "etc/omega-proxy/acme"
+         "etc/omega-proxy/certs"
+         "var/lib/omega-proxy/state.json"
+@@ -44,10 +47,29 @@ _backup_collect_paths() {
+         "etc/telemt"
+         "etc/tproxy-server"
+         "etc/mita"
+-        "etc/systemd/system/mita.service"
++        "var/lib/mita"
          "etc/telemt-mtproto"
-         "etc/systemd/system/telemt-mtproto.service"
+-        "etc/systemd/system/telemt-mtproto.service"
          "var/lib/telemt-mtproto/tlsfront"
 +        "etc/trusttunnel"
-+        "etc/systemd/system/trusttunnel.service"
 +        "var/lib/trusttunnel"
++        "usr/local/libexec/omega-portal"
++        "usr/local/libexec/omega-acme-renew.sh"
++        "usr/local/libexec/omega-xray-geodata-update.sh"
++        "usr/local/libexec/omega-proxy-postboot.sh"
++        "etc/systemd/system/xray.service"
++        "etc/systemd/system/caddy.service"
++        "etc/systemd/system/telemt.service"
++        "etc/systemd/system/tproxy-server.service"
++        "etc/systemd/system/omega-portal.service"
++        "etc/systemd/system/mita.service"
++        "etc/systemd/system/telemt-mtproto.service"
++        "etc/systemd/system/trusttunnel.service"
++        "etc/systemd/system/omega-xray-geodata-update.service"
++        "etc/systemd/system/omega-xray-geodata-update.timer"
++        "etc/systemd/system/omega-acme-renew.service"
++        "etc/systemd/system/omega-acme-renew.timer"
++        "etc/systemd/system/omega-proxy-postboot.service"
++        "etc/systemd/system/omega-disable-ipv6.service"
      )
      local rel
      for rel in "${candidates[@]}"; do
-@@ -149,8 +152,8 @@ backup_create() {
+@@ -57,6 +79,225 @@ _backup_collect_paths() {
+     done
+ }
+ 
++# Получение короткой версии управляемого бинарника (безопасно, без запуска демона)
++_backup_get_binary_version() {
++    local bin_path="$1"
++    local base=""
++    base="$(basename "$bin_path")"
++    case "$base" in
++        xray)                 timeout 2 "$bin_path" version 2>/dev/null | awk 'NR==1 {print $2}' || true ;;
++        caddy)                timeout 2 "$bin_path" version 2>/dev/null | awk 'NR==1 {print $1}' || true ;;
++        mita)                 timeout 2 "$bin_path" version 2>/dev/null | head -n 1 || true ;;
++        trusttunnel_endpoint) timeout 2 "$bin_path" --version 2>/dev/null | head -n 1 || true ;;
++        lego)                 timeout 2 "$bin_path" --version 2>/dev/null | head -n 1 || true ;;
++        telemt-mtproto)       timeout 2 "$bin_path" --version 2>/dev/null | head -n 1 || true ;;
++        *)                    printf '' ;;
++    esac
++}
++
++# Дедуплицированное сохранение бинарников стека в CAS-хранилище по SHA-256 (stdout = JSON-массив)
++_backup_snapshot_binaries() {
++    mkdir -p "$OMEGA_BIN_STORE_DIR"
++    chown root:root "$OMEGA_BIN_STORE_DIR" 2>/dev/null || true
++    chmod 0700 "$OMEGA_BIN_STORE_DIR"
++
++    local candidates=(
++        "${OMEGA_XRAY_BIN:-/usr/local/bin/xray}"
++        "${OMEGA_CADDY_BIN:-/usr/local/bin/caddy}"
++        "${OMEGA_TELEMT_BIN:-/usr/local/bin/telemt}"
++        "${OMEGA_TPROXY_BIN:-/usr/local/bin/tproxy-server}"
++        "${OMEGA_MIERU_BIN:-/usr/local/bin/mita}"
++        "${OMEGA_LEGO_BIN:-/usr/local/bin/lego}"
++        "${OMEGA_TELEMT_MTPROTO_BIN:-/opt/telemt-mtproto/bin/telemt-mtproto}"
++        "${OMEGA_TRUSTTUNNEL_BIN:-/opt/trusttunnel/bin/trusttunnel_endpoint}"
++    )
++
++    local items_json="[]"
++    local bin_path sha mode owner ver dst_blob tmp_blob actual_sha
++    for bin_path in "${candidates[@]}"; do
++        [[ -f "$bin_path" && -r "$bin_path" ]] || continue
++        sha="$(sha256sum "$bin_path" | awk '{print tolower($1)}')" || return 1
++        mode="$(stat -c '%a' "$bin_path" 2>/dev/null || echo "755")"
++        owner="$(stat -c '%u:%g' "$bin_path" 2>/dev/null || echo "0:0")"
++        ver="$(_backup_get_binary_version "$bin_path" | tr -d '\r\n' | cut -c1-80)"
++        dst_blob="${OMEGA_BIN_STORE_DIR}/${sha}"
++
++        if [[ ! -f "$dst_blob" ]]; then
++            tmp_blob="$(mktemp "${OMEGA_BIN_STORE_DIR}/.blob.XXXXXX")" || return 1
++            if ! cp -Lf "$bin_path" "$tmp_blob"; then
++                rm -f "$tmp_blob"
++                return 1
++            fi
++            chmod 0600 "$tmp_blob"
++            chown root:root "$tmp_blob" 2>/dev/null || true
++            actual_sha="$(sha256sum "$tmp_blob" | awk '{print tolower($1)}')" || { rm -f "$tmp_blob"; return 1; }
++            if [[ "$actual_sha" != "$sha" ]]; then
++                rm -f "$tmp_blob"
++                log_error "backup" "Несовпадение SHA-256 при записи бинарника ${bin_path} в CAS-хранилище." >&2
++                return 1
++            fi
++            mv -f "$tmp_blob" "$dst_blob"
++        fi
++
++        items_json="$(jq -c \
++            --arg path "$bin_path" \
++            --arg sha "$sha" \
++            --arg mode "$mode" \
++            --arg owner "$owner" \
++            --arg ver "$ver" \
++            '. + [{path: $path, sha256: $sha, mode: $mode, owner: $owner, version: $ver}]' \
++            <<< "$items_json")" || return 1
++    done
++
++    printf '%s\n' "$items_json"
++}
++
++# Проверка целостности всех бинарников снимка в CAS-хранилище
++_backup_verify_binaries() {
++    local manifest_file="$1"
++    local backup_id="$2"
++    [[ -f "$manifest_file" ]] || return 0
++
++    local b_path b_sha src_blob actual_sha
++    while IFS=$'\t' read -r b_path b_sha; do
++        [[ -z "$b_sha" ]] && continue
++        src_blob="${OMEGA_BIN_STORE_DIR}/${b_sha}"
++        if [[ ! -f "$src_blob" ]]; then
++            log_error "backup" "В CAS-хранилище отсутствует бинарник '${b_path}' (${b_sha}) для снимка '${backup_id}'!"
++            return 1
++        fi
++        actual_sha="$(sha256sum "$src_blob" | awk '{print tolower($1)}')"
++        if [[ "$actual_sha" != "$b_sha" ]]; then
++            log_error "backup" "Повреждение SHA-256 бинарника '${b_path}' в CAS-хранилище для снимка '${backup_id}'!"
++            return 1
++        fi
++    done < <(jq -r '(.binaries // [])[] | [.path, .sha256] | @tsv' "$manifest_file" 2>/dev/null || true)
++    return 0
++}
++
++# Атомарное восстановление бинарников из CAS-хранилища (защита от ETXTBSY / Text file busy)
++_backup_restore_binaries() {
++    local manifest_file="$1"
++    [[ -f "$manifest_file" ]] || return 0
++
++    local b_path b_sha b_mode b_owner src_blob dst_dir tmp_bin actual_sha
++    local restored=0
++    while IFS=$'\t' read -r b_path b_sha b_mode b_owner; do
++        [[ -z "$b_path" || -z "$b_sha" ]] && continue
++        src_blob="${OMEGA_BIN_STORE_DIR}/${b_sha}"
++        if [[ ! -f "$src_blob" ]]; then
++            log_error "backup" "В CAS-хранилище отсутствует бинарник '${b_path}' (${b_sha})."
++            return 1
++        fi
++        actual_sha="$(sha256sum "$src_blob" | awk '{print tolower($1)}')"
++        if [[ "$actual_sha" != "$b_sha" ]]; then
++            log_error "backup" "Несовпадение SHA-256 бинарника '${b_path}' в CAS-хранилище."
++            return 1
++        fi
++        dst_dir="$(dirname "$b_path")"
++        mkdir -p "$dst_dir"
++        tmp_bin="$(mktemp "${dst_dir}/.omega-bin-restore.XXXXXX")" || return 1
++        if ! cp -f "$src_blob" "$tmp_bin"; then
++            rm -f "$tmp_bin"
++            return 1
++        fi
++        chmod "${b_mode:-0755}" "$tmp_bin" 2>/dev/null || chmod 0755 "$tmp_bin"
++        if [[ -n "$b_owner" ]]; then
++            chown "$b_owner" "$tmp_bin" 2>/dev/null || chown root:root "$tmp_bin" 2>/dev/null || true
++        fi
++        if ! mv -f "$tmp_bin" "$b_path"; then
++            rm -f "$tmp_bin"
++            log_error "backup" "Не удалось атомарно восстановить бинарник '${b_path}'."
++            return 1
++        fi
++        restored=$((restored + 1))
++    done < <(jq -r '(.binaries // [])[] | [.path, .sha256, (.mode // "755"), (.owner // "0:0")] | @tsv' "$manifest_file" 2>/dev/null || true)
++
++    if (( restored > 0 )); then
++        log_info "backup" "Восстановлены бинарники из CAS-хранилища по SHA-256 (шт.: ${restored})."
++    fi
++    return 0
++}
++
++# Сборка мусора в CAS-хранилище: удаляются только объекты без ссылок в оставшихся manifest.json
++_backup_gc_bin_store() {
++    [[ -d "$OMEGA_BIN_STORE_DIR" ]] || return 0
++    local -A keep_hashes=()
++    local mf h blob base
++
++    while IFS= read -r mf; do
++        [[ -f "$mf" ]] || continue
++        while IFS= read -r h; do
++            [[ -n "$h" ]] && keep_hashes["$h"]=1
++        done < <(jq -r '(.binaries // [])[]?.sha256 // empty' "$mf" 2>/dev/null || true)
++    done < <(find "$OMEGA_BACKUP_DIR" -mindepth 2 -maxdepth 2 -type f -name 'manifest.json' 2>/dev/null || true)
++
++    while IFS= read -r blob; do
++        [[ -f "$blob" ]] || continue
++        base="$(basename "$blob")"
++        [[ "$base" == .* ]] && continue
++        if [[ -z "${keep_hashes[$base]:-}" ]]; then
++            rm -f "$blob"
++            log_debug "backup" "CAS GC: удалён неиспользуемый объект бинарника ${base}."
++        fi
++    done < <(find "$OMEGA_BIN_STORE_DIR" -mindepth 1 -maxdepth 1 -type f 2>/dev/null || true)
++}
++
++# Воссоздание удалённых системных пользователей сервисов перед распаковкой снимка
++_backup_ensure_restore_users() {
++    local archive_file="$1"
++    local listing=""
++    listing="$(age -d -i "$OMEGA_BACKUP_KEY_FILE" "$archive_file" | tar -tzf - 2>/dev/null || true)"
++    [[ -z "$listing" ]] && return 0
++
++    local tt_u="${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}"
++    local mita_u="${OMEGA_MIERU_USER:-mita}"
++    local mtp_u="${OMEGA_TELEMT_MTPROTO_USER:-telemt-mtproto}"
++
++    if grep -Eq '(^|\./)(etc/trusttunnel/|etc/systemd/system/trusttunnel\.service$)' <<< "$listing"; then
++        if ! id -u "$tt_u" >/dev/null 2>&1; then
++            useradd --system --no-create-home --shell /usr/sbin/nologin "$tt_u" 2>/dev/null || true
++            log_info "backup" "Воссоздан системный пользователь '${tt_u}' перед распаковкой снимка."
++        fi
++    fi
++    if grep -Eq '(^|\./)(etc/mita/|var/lib/mita/|etc/systemd/system/mita\.service$)' <<< "$listing"; then
++        if ! id -u "$mita_u" >/dev/null 2>&1; then
++            useradd --system --no-create-home --shell /usr/sbin/nologin "$mita_u" 2>/dev/null || true
++            log_info "backup" "Воссоздан системный пользователь '${mita_u}' перед распаковкой снимка."
++        fi
++    fi
++    if grep -Eq '(^|\./)(etc/telemt-mtproto/|etc/systemd/system/telemt-mtproto\.service$)' <<< "$listing"; then
++        if ! id -u "$mtp_u" >/dev/null 2>&1; then
++            useradd --system --no-create-home --shell /usr/sbin/nologin "$mtp_u" 2>/dev/null || true
++            log_info "backup" "Воссоздан системный пользователь '${mtp_u}' перед распаковкой снимка."
++        fi
++    fi
++}
++
++# Перезапуск и включение автозапуска всех служб, активных в восстановленной конфигурации
++backup_restart_restored_services() {
++    chown -R caddy:caddy /var/log/caddy 2>/dev/null || true
++    systemctl daemon-reload 2>/dev/null || true
++
++    local svcs=(nftables.service fail2ban.service xray.service omega-portal.service caddy.service)
++    if [[ -f "${OMEGA_CONFIG_FILE:-/etc/omega-proxy/config.json}" ]]; then
++        local cfg="${OMEGA_CONFIG_FILE:-/etc/omega-proxy/config.json}"
++        jq -e '.protocols.amneziawg == true' "$cfg" >/dev/null 2>&1 && svcs+=("awg-quick@awg0.service")
++        jq -e '.protocols.telemt == true' "$cfg" >/dev/null 2>&1 && svcs+=(telemt.service tproxy-server.service)
++        jq -e '.protocols.mieru == true' "$cfg" >/dev/null 2>&1 && svcs+=(mita.service)
++        jq -e '.protocols.telemt_mtproto == true' "$cfg" >/dev/null 2>&1 && svcs+=(telemt-mtproto.service)
++        jq -e '.protocols.trusttunnel == true' "$cfg" >/dev/null 2>&1 && svcs+=(trusttunnel.service)
++    fi
++
++    local svc
++    for svc in "${svcs[@]}"; do
++        if systemctl cat "$svc" >/dev/null 2>&1; then
++            systemctl enable "$svc" >/dev/null 2>&1 || true
++            systemctl restart "$svc" 2>/dev/null || log_warning "backup" "Не удалось перезапустить ${svc} после восстановления."
++        fi
++    done
++}
++
+ # Создание верифицированного шифрованного бэкапа
+ # Использование: backup_create <op_type> [out_var_name]
+ backup_create() {
+@@ -131,6 +372,21 @@ backup_create() {
+         }' > "$manifest_file"
+     chmod 0600 "$manifest_file"
+ 
++    local bins_json="[]"
++    if ! bins_json="$(_backup_snapshot_binaries)"; then
++        rm -rf "$stage_dir"
++        log_error "backup" "Не удалось сохранить копии бинарников в CAS-хранилище." >&2
++        return 1
++    fi
++    local manifest_tmp="${stage_dir}/manifest.json.tmp"
++    if ! jq --argjson bins "$bins_json" '. + {bin_store_version: 1, binaries: $bins}' "$manifest_file" > "$manifest_tmp"; then
++        rm -rf "$stage_dir"
++        log_error "backup" "Не удалось записать метаданные бинарников в manifest.json." >&2
++        return 1
++    fi
++    mv -f "$manifest_tmp" "$manifest_file"
++    chmod 0600 "$manifest_file"
++
+     (
+         cd "$stage_dir" || exit 1
+         sha256sum backup.tar.gz.age manifest.json > SHA256SUMS
+@@ -149,8 +405,8 @@ backup_create() {
      chmod 0700 "$dest_dir"
      chmod 0600 "${dest_dir}/backup.tar.gz.age" "${dest_dir}/manifest.json" "${dest_dir}/SHA256SUMS"
  
@@ -118,6 +405,64 @@ index eba150f..c810f4f 100644
  
      if [[ -n "$__out_var" ]]; then
          printf -v "$__out_var" '%s' "$backup_id"
+@@ -178,6 +434,8 @@ backup_verify() {
+         return 1
+     fi
+ 
++    _backup_verify_binaries "${dir}/manifest.json" "$backup_id" || return 1
++
+     log_success "backup" "Целостность и расшифровка резервной копии '${backup_id}' подтверждены."
+     return 0
+ }
+@@ -193,15 +451,21 @@ backup_restore() {
+     log_info "backup" "Восстановление из резервной копии '${backup_id}'${subset_path:+ (компонент: ${subset_path})}..."
+     if [[ -n "$subset_path" ]]; then
+         local clean_sub="${subset_path#/}"
+-        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar -xzpf - -C / "$clean_sub"; then
++        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar --unlink-first -xzpf - -C / "$clean_sub"; then
+             log_error "backup" "Ошибка восстановления компонента '${clean_sub}' из '${backup_id}'."
+             return 1
+         fi
+     else
+-        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar -xzpf - -C /; then
++        _backup_ensure_restore_users "${dir}/backup.tar.gz.age"
++        if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar --unlink-first -xzpf - -C /; then
+             log_error "backup" "Ошибка полного восстановления из '${backup_id}'."
+             return 1
+         fi
++        if ! _backup_restore_binaries "${dir}/manifest.json"; then
++            log_error "backup" "Ошибка восстановления бинарников из CAS-хранилища для '${backup_id}'."
++            return 1
++        fi
++        systemctl daemon-reload 2>/dev/null || true
+     fi
+ 
+     log_success "backup" "Восстановление из резервной копии '${backup_id}' завершено."
+@@ -222,16 +486,16 @@ backup_rotate() {
+     done < <(find "$OMEGA_BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d | sort)
+ 
+     local total="${#auto_dirs[@]}"
+-    if (( total <= keep )); then
+-        return 0
++    if (( total > keep )); then
++        local to_delete=$(( total - keep ))
++        local i
++        for (( i = 0; i < to_delete; i++ )); do
++            rm -rf "${auto_dirs[$i]}"
++            log_debug "backup" "Ротация: удалена устаревшая автоматическая копия $(basename "${auto_dirs[$i]}")."
++        done
+     fi
+ 
+-    local to_delete=$(( total - keep ))
+-    local i
+-    for (( i = 0; i < to_delete; i++ )); do
+-        rm -rf "${auto_dirs[$i]}"
+-        log_debug "backup" "Ротация: удалена устаревшая автоматическая копия $(basename "${auto_dirs[$i]}")."
+-    done
++    _backup_gc_bin_store
+ }
+ 
+ backup_list() {
 diff --git a/core/constants.sh b/core/constants.sh
 index b0fd8fd..8dfb079 100644
 --- a/core/constants.sh
@@ -409,6 +754,37 @@ index a811471..a04f10e 100644
 +        })
 +    ' --arg u "$tt_user" --arg p "$tt_pass" --arg crak "$new_crak"
 +}
+diff --git a/core/transaction.sh b/core/transaction.sh
+index de51d15..0179869 100644
+--- a/core/transaction.sh
++++ b/core/transaction.sh
+@@ -71,12 +71,21 @@ tx_rollback() {
+             rb_status="ОШИБКА ВОССТАНОВЛЕНИЯ из снимка ${bak}"
+         else
+             systemctl daemon-reload 2>/dev/null || true
+-            local svc
+-            for svc in "${svcs[@]}"; do
+-                if systemctl list-unit-files "${svc}.service" >/dev/null 2>&1; then
+-                    systemctl restart "${svc}.service" 2>/dev/null || true
++            if (( ${#svcs[@]} > 0 )); then
++                local svc unit
++                for svc in "${svcs[@]}"; do
++                    unit="${svc%.service}.service"
++                    if systemctl cat "$unit" >/dev/null 2>&1; then
++                        systemctl enable "$unit" >/dev/null 2>&1 || true
++                        systemctl restart "$unit" 2>/dev/null || true
++                    fi
++                done
++                if systemctl cat nftables.service >/dev/null 2>&1; then
++                    systemctl restart nftables.service 2>/dev/null || true
+                 fi
+-            done
++            elif declare -F backup_restart_restored_services >/dev/null 2>&1; then
++                backup_restart_restored_services
++            fi
+         fi
+     else
+         rb_status="Снимок отсутствовал — очищен только staging"
 diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
 index b1d2ac7..aafc531 100644
 --- a/docs/ARCHITECTURE.md
@@ -528,7 +904,7 @@ index 0000000..da9ead1
 +sudo nft -n list chain inet omega_filter input
 +```
 diff --git a/modules/maintenance.sh b/modules/maintenance.sh
-index a37bd10..f426da8 100644
+index a37bd10..1950a01 100644
 --- a/modules/maintenance.sh
 +++ b/modules/maintenance.sh
 @@ -66,6 +66,7 @@ _maint_status_and_audit() {
@@ -632,7 +1008,19 @@ index a37bd10..f426da8 100644
          esac
      done
  }
-@@ -727,10 +750,20 @@ _maint_show_access_summary() {
+@@ -643,10 +666,7 @@ _maint_backups_menu() {
+                 if ui_confirm "Перезаписать текущие конфиги и секреты снимком '${bid}' и перезапустить службы?" "N"; then
+                     backup_create "pre-manual-restore" >/dev/null || true
+                     if backup_restore "$bid"; then
+-                        chown -R caddy:caddy /var/log/caddy 2>/dev/null || true
+-                        for svc in nftables.service fail2ban.service xray.service awg-quick@awg0.service telemt.service tproxy-server.service omega-portal.service caddy.service; do
+-                            systemctl restart "$svc" 2>/dev/null || log_warning "maintenance" "Не удалось перезапустить ${svc}"
+-                        done
++                        backup_restart_restored_services
+                         log_success "maintenance" "Восстановление из '${bid}' и перезапуск служб завершены."
+                     fi
+                 fi
+@@ -727,10 +747,20 @@ _maint_show_access_summary() {
      else
          printf '  TeleMT MTProto:     [отключён]\n'
      fi
@@ -654,7 +1042,7 @@ index a37bd10..f426da8 100644
      fi
  
      if ui_confirm "Показать пароль портала на экране (в лог не записывается)?" "N"; then
-@@ -754,9 +787,10 @@ maintenance_menu_run() {
+@@ -754,9 +784,10 @@ maintenance_menu_run() {
          printf '  7. Сводка доступов, доменов и URL подписок\n'
          printf '  8. Управление Mieru (установка, служба, обновление, удаление)\n'
          printf '  9. Управление TeleMT MTProto (установка, служба, обновление, удаление)\n'
@@ -666,7 +1054,7 @@ index a37bd10..f426da8 100644
          IFS= read -r m_choice || return 0
  
          case "$m_choice" in
-@@ -773,6 +807,9 @@ maintenance_menu_run() {
+@@ -773,6 +804,9 @@ maintenance_menu_run() {
                  if protocols_is_enabled telemt_mtproto || [[ -f "${OMEGA_TELEMT_MTPROTO_CONF:-/etc/telemt-mtproto/config.toml}" ]]; then
                      rot_mods+=("modules/telemt_mtproto.sh")
                  fi
@@ -676,7 +1064,7 @@ index a37bd10..f426da8 100644
                  if _maint_require_modules "${rot_mods[@]}"; then
                      _maint_rotate_menu
                  else
-@@ -796,8 +833,15 @@ maintenance_menu_run() {
+@@ -796,8 +830,15 @@ maintenance_menu_run() {
                      ui_pause
                  fi
                  ;;
@@ -1375,7 +1763,7 @@ index 91d19f4..67712d7 100644
                  ;;
 diff --git a/modules/trusttunnel.sh b/modules/trusttunnel.sh
 new file mode 100644
-index 0000000..26ee372
+index 0000000..d1498a4
 --- /dev/null
 +++ b/modules/trusttunnel.sh
 @@ -0,0 +1,1068 @@
@@ -2307,7 +2695,7 @@ index 0000000..26ee372
 +        return 1
 +    fi
 +    _trusttunnel_install_systemd_unit
-+    if ! systemctl restart trusttunnel.service || ! tx_verify_tcp_port "$new_port" || ! tx_verify_udp_port "$new_port"; then
++    if ! systemctl restart trusttunnel.service || ! _trusttunnel_wait_ready "$new_port" 20; then
 +        tx_rollback "Служба TrustTunnel не поднялась на порту ${new_port}/TCP+UDP"
 +        return 1
 +    fi
@@ -2448,7 +2836,7 @@ index 0000000..26ee372
 +    done
 +}
 diff --git a/omega-proxy.sh b/omega-proxy.sh
-index 08bb3ee..2c1d38f 100755
+index 08bb3ee..fc848ce 100755
 --- a/omega-proxy.sh
 +++ b/omega-proxy.sh
 @@ -10,10 +10,10 @@ unset HISTFILE
@@ -2465,14 +2853,14 @@ index 08bb3ee..2c1d38f 100755
  readonly OMEGA_REMOTE_BASE_URL="${OMEGA_REMOTE_BASE_URL:-https://raw.githubusercontent.com/${OMEGA_REMOTE_REPO}/${OMEGA_REMOTE_REF}}"
  readonly OMEGA_FETCH_RETRIES="${OMEGA_FETCH_RETRIES:-3}"
  readonly OMEGA_FETCH_CONNECT_TIMEOUT="${OMEGA_FETCH_CONNECT_TIMEOUT:-10}"
-@@ -22,15 +22,15 @@ readonly OMEGA_FETCH_MIN_FREE_KB="${OMEGA_FETCH_MIN_FREE_KB:-5120}"
+@@ -22,29 +22,30 @@ readonly OMEGA_FETCH_MIN_FREE_KB="${OMEGA_FETCH_MIN_FREE_KB:-5120}"
  
  # BEGIN_OMEGA_MANIFEST
  declare -rA _OMEGA_MANIFEST_SHA256=(
 -    ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
 -    ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
 +    ["core/acme.sh"]="8407deadd5f3bf9711b0df34a5498e01ce8876da3f32299c56dea9710ce2d75c"
-+    ["core/backup.sh"]="b87518465a64df7ad92220b1685352f697596752dd957527117e19afb5fd9465"
++    ["core/backup.sh"]="1a17df9a5671c9c2901ef0f97b97fb1d5faa5b4d22efe51e1950fcd965caf36e"
      ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
 -    ["core/constants.sh"]="750b6e8eb3311b4b89955858a21de0d8e3cce0942dfed02fb4200ace5491eaeb"
 -    ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
@@ -2485,14 +2873,15 @@ index 08bb3ee..2c1d38f 100755
 -    ["core/secrets.sh"]="534ffda539524cf91eea7a6b5ce8faba7aa6036ffd6472050425f62d1fff1f3a"
 +    ["core/secrets.sh"]="48987fe31b08ec1197a96ac16ae7d88d3b3589e57bc44b195b42e32be047c6b9"
      ["core/state.sh"]="b4daee03e28828444c7a4975eab15e64c3c26a6bbf8a557532eccd1cabc6a9ad"
-     ["core/transaction.sh"]="565725c8d61c2b6aacb7538803cf78c22d9503ec575cdacac8281ee87f8fce52"
+-    ["core/transaction.sh"]="565725c8d61c2b6aacb7538803cf78c22d9503ec575cdacac8281ee87f8fce52"
++    ["core/transaction.sh"]="a3c463cf958bb83b207a28b0ff3d01b9dade1d80956a652b4f20ab2628c8b656"
      ["core/ui.sh"]="f0116bce00c3cbe3b9b517ff78020f102492d5db94bed45cb3c803d3084bca61"
-@@ -38,13 +38,14 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
+     ["modules/amneziawg.sh"]="f38f1a51fea0dca9df4fd73322521a32f7cc0c441aa4aaafa22500e729a109ea"
      ["modules/caddy.sh"]="a4ea0b7f3521c00d995b59febbf848d14a9284cd30624e88fa7e191df4bf596d"
      ["modules/decoys.sh"]="cb4f7d7db69215b12e2f215445a7345601f0b96752b53db3af5b4625101f6b98"
      ["modules/init_server.sh"]="9027128254663ac9a57199529e8991e25f61b3722349df067c88f405e53ccd45"
 -    ["modules/maintenance.sh"]="f04872f1bcda883f2cbc15d9b6ceb67056105b285d5a40fb7034753583c2af56"
-+    ["modules/maintenance.sh"]="0b23f07bb5c616d061dd1a78eb5c3fdb271d7a20b12de3c53f095a5daa8f3665"
++    ["modules/maintenance.sh"]="2a7ee54ec801f6e45a6d4c2371fd16b148460b643820288c8086193a27e0336c"
      ["modules/mieru.sh"]="9d4e0060a72a1b5be3a0ebaa6ee5f9611aa56dd344dc1b1c0e6ee5db91591da2"
 -    ["modules/migrate.sh"]="30727d53aaeaf36af15d939341b7e723d0e387c15089e39819c32bc14303f547"
 -    ["modules/portal.sh"]="5a12c603e0be3c0073a29f792593a446fe135550ea0592119a49b26ef3415fa1"
@@ -2502,7 +2891,7 @@ index 08bb3ee..2c1d38f 100755
 +    ["modules/reinstall.sh"]="da6740557473a5a6eea996d86a27d2620d505793a9a5ae5f6de1ff378cb64ead"
      ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
      ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"
-+    ["modules/trusttunnel.sh"]="3ad7ae6f4efb8388a96658c735293badf57698f3c4d25ca5d637bc354c81094e"
++    ["modules/trusttunnel.sh"]="466800711592a66c9ae599d29508f08114e9ee5ea55dea9fd5bb66a4c83703ec"
      ["modules/xray.sh"]="b5ee444972fcee19220afeb3bf33ea13daf8ae4aa6a04d712400a7c01252ad42"
  )
  # END_OMEGA_MANIFEST

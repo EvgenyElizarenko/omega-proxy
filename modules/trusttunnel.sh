@@ -926,7 +926,7 @@ _trusttunnel_change_port() {
         return 1
     fi
     _trusttunnel_install_systemd_unit
-    if ! systemctl restart trusttunnel.service || ! tx_verify_tcp_port "$new_port" || ! tx_verify_udp_port "$new_port"; then
+    if ! systemctl restart trusttunnel.service || ! _trusttunnel_wait_ready "$new_port" 20; then
         tx_rollback "Служба TrustTunnel не поднялась на порту ${new_port}/TCP+UDP"
         return 1
     fi

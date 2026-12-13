@@ -666,10 +666,7 @@ _maint_backups_menu() {
                 if ui_confirm "Перезаписать текущие конфиги и секреты снимком '${bid}' и перезапустить службы?" "N"; then
                     backup_create "pre-manual-restore" >/dev/null || true
                     if backup_restore "$bid"; then
-                        chown -R caddy:caddy /var/log/caddy 2>/dev/null || true
-                        for svc in nftables.service fail2ban.service xray.service awg-quick@awg0.service telemt.service tproxy-server.service omega-portal.service caddy.service; do
-                            systemctl restart "$svc" 2>/dev/null || log_warning "maintenance" "Не удалось перезапустить ${svc}"
-                        done
+                        backup_restart_restored_services
                         log_success "maintenance" "Восстановление из '${bid}' и перезапуск служб завершены."
                     fi
                 fi
