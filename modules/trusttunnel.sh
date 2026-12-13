@@ -68,7 +68,7 @@ _trusttunnel_validate_port() {
     [[ -z "$m_udp" ]] && m_udp="$(secrets_get '.mieru.udp_port' || true)"
 
     if [[ "$port" -eq 80 || "$port" -eq 443 || "$port" -eq 2019 || "$port" -eq 2398 \
-        || "$port" -eq 8080 || "$port" -eq 8081 || "$port" -eq "$ssh_port" ]]; then
+        || "$port" -eq 8080 || "$port" -eq 8081 || "$port" -eq 10443 || "$port" -eq "$ssh_port" ]]; then
         log_warning "trusttunnel" "Порт ${port} зарезервирован базовыми службами (Caddy/Xray/SSH/TeleMT)." >&2
         return 1
     fi
@@ -103,7 +103,7 @@ _trusttunnel_choose_port() {
 
     local def_port="${existing_port:-$OMEGA_TRUSTTUNNEL_DEFAULT_PORT}"
     if ! _trusttunnel_validate_port "$def_port" 2>/dev/null; then
-        def_port=10443
+        def_port=11443
         while ! _trusttunnel_validate_port "$def_port" 2>/dev/null; do
             def_port=$(( 16#$(openssl rand -hex 2) % 35001 + 20000 ))
         done

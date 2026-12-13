@@ -726,7 +726,7 @@ def render_dashboard_page(theme: dict) -> bytes:
           <button type="button" class="btn btn-secondary btn-sm" data-qr-url="/api/qr/karing" data-qr-title="Karing">QR</button>
           <a class="btn btn-secondary btn-sm" href="https://karing.app/download" target="_blank" rel="noopener noreferrer">Download App</a>
         </div>
-        <div style="margin:6px 0 4px;font-size:0.82rem;">Base64 URL</div>
+        <div style="margin:6px 0 4px;font-size:0.82rem;">Subscription URL (Clash YAML)</div>
         <div class="code-box" id="code-karing-url" style="margin-bottom:0;">{karing_sub_url}</div>
       </div>
     </section>
@@ -892,21 +892,31 @@ class PortalHandler(http.server.BaseHTTPRequestHandler):
                 self._serve_unauth()
                 return
 
-            # 2. Karing / Universal Base64 Subscription (/sub/<token>)
+            # 2. Karing Subscription — Clash/Mihomo YAML (/sub/<token>, ?format=base64 для legacy Base64)
             if path.startswith("/sub/"):
                 cand = path[len("/sub/"):].strip("/")
                 if cand and hmac.compare_digest(cand, SUB_TOKEN):
-                    payload = CFG["clients"]["karing_sub_b64"].encode("ascii")
+                    qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                    fmt = (qs.get("format") or [""])[0].lower()
                     brand = load_theme().get("brand", "Workspace")[:25]
                     title_b64 = base64.b64encode(brand.encode("utf-8")).decode("ascii")
+                    yaml_body = CFG["clients"].get("karing_sub_yaml") or ""
+                    if fmt in ("base64", "b64") or not yaml_body:
+                        payload = CFG["clients"]["karing_sub_b64"].encode("ascii")
+                        ctype = "text/plain; charset=utf-8"
+                        fname = CFG["clients"]["sub_filename"]
+                    else:
+                        payload = yaml_body.encode("utf-8")
+                        ctype = "text/yaml; charset=utf-8"
+                        fname = CFG["clients"].get("karing_yaml_filename", "omega-karing.yaml")
                     self._send(
                         200,
                         payload,
-                        "text/plain; charset=utf-8",
+                        ctype,
                         [
                             ("Profile-Title", f"base64:{title_b64}"),
                             ("Profile-Update-Interval", "12"),
-                            ("Content-Disposition", f'inline; filename="{CFG["clients"]["sub_filename"]}"'),
+                            ("Content-Disposition", f'inline; filename="{fname}"'),
                         ],
                     )
                     return
@@ -1622,6 +1632,125 @@ karing_sub_b64 = base64.b64encode(karing_raw.encode("utf-8")).decode("ascii")
 karing_sub_url = f"https://{portal_d}/sub/{sub_token}"
 karing_url = f"karing://install-config?url={urllib.parse.quote(karing_sub_url, safe='')}"
 
+
+def _yaml_q(val: str) -> str:
+    return json.dumps(str(val), ensure_ascii=False)
+
+
+karing_yaml_lines = ["proxies:"]
+
+
+def _karing_yaml_add_vless(uri: str, default_name: str) -> None:
+    if not uri:
+        return
+    u = urllib.parse.urlsplit(uri)
+    qs = dict(urllib.parse.parse_qsl(u.query, keep_blank_values=True))
+    name = urllib.parse.unquote(u.fragment) or default_name
+    net = qs.get("type", "tcp")
+    sni = qs.get("sni") or u.hostname or ""
+    fp = qs.get("fp") or "firefox"
+    enc = qs.get("encryption") or "none"
+    karing_yaml_lines.extend([
+        f"  - name: {_yaml_q(name)}",
+        "    type: vless",
+        f"    server: {_yaml_q(u.hostname or '')}",
+        f"    port: {u.port or 443}",
+        f"    uuid: {_yaml_q(u.username or '')}",
+        "    tls: true",
+        "    udp: true",
+        f"    servername: {_yaml_q(sni)}",
+        f"    client-fingerprint: {_yaml_q(fp)}",
+    ])
+    if enc and enc != "none":
+        karing_yaml_lines.append(f"    encryption: {_yaml_q(enc)}")
+    if net == "xhttp":
+        path_v = urllib.parse.unquote(qs.get("path") or "/")
+        mode_v = qs.get("mode") or "stream-up"
+        karing_yaml_lines.extend([
+            "    network: xhttp",
+            "    xhttp-opts:",
+            f"      path: {_yaml_q(path_v)}",
+            f"      mode: {_yaml_q(mode_v)}",
+        ])
+    elif net == "grpc":
+        svc_v = urllib.parse.unquote(qs.get("serviceName") or "")
+        karing_yaml_lines.extend([
+            "    network: grpc",
+            "    grpc-opts:",
+            f"      grpc-service-name: {_yaml_q(svc_v)}",
+        ])
+
+
+_karing_yaml_add_vless(vless_uri, "Omega-VLESS-XHTTP")
+_karing_yaml_add_vless(vless_grpc_uri, "Omega-VLESS-gRPC")
+
+if hy2_uri:
+    u_hy = urllib.parse.urlsplit(hy2_uri)
+    qs_hy = dict(urllib.parse.parse_qsl(u_hy.query, keep_blank_values=True))
+    hy_name = urllib.parse.unquote(u_hy.fragment) or "Omega-Hysteria2"
+    karing_yaml_lines.extend([
+        f"  - name: {_yaml_q(hy_name)}",
+        "    type: hysteria2",
+        f"    server: {_yaml_q(u_hy.hostname or hy2_d)}",
+        f"    port: {u_hy.port or 443}",
+        f"    password: {_yaml_q(urllib.parse.unquote(u_hy.username or ''))}",
+        f"    sni: {_yaml_q(qs_hy.get('sni') or u_hy.hostname or hy2_d)}",
+    ])
+    if qs_hy.get("obfs"):
+        karing_yaml_lines.append(f"    obfs: {_yaml_q(qs_hy['obfs'])}")
+    if qs_hy.get("obfs-password"):
+        karing_yaml_lines.append(f"    obfs-password: {_yaml_q(urllib.parse.unquote(qs_hy['obfs-password']))}")
+
+if en_naive and naive_uri:
+    u_nv = urllib.parse.urlsplit(naive_uri)
+    nv_name = urllib.parse.unquote(u_nv.fragment) or "Omega-NaiveProxy"
+    nv_host = u_nv.hostname or naive_d
+    karing_yaml_lines.extend([
+        f"  - name: {_yaml_q(nv_name)}",
+        "    type: naive",
+        f"    server: {_yaml_q(nv_host)}",
+        f"    port: {u_nv.port or 443}",
+        f"    username: {_yaml_q(urllib.parse.unquote(u_nv.username or ''))}",
+        f"    password: {_yaml_q(urllib.parse.unquote(u_nv.password or ''))}",
+        f"    sni: {_yaml_q(nv_host)}",
+    ])
+
+if en_mieru:
+    for m_label, m_proto, m_port_val in (
+        ("Omega-Mieru-TCP", "TCP", m_tcp if m_tr in ("TCP+UDP", "TCP") else ""),
+        ("Omega-Mieru-UDP", "UDP", m_udp if m_tr in ("TCP+UDP", "UDP") else ""),
+    ):
+        if not m_port_val:
+            continue
+        karing_yaml_lines.extend([
+            f"  - name: {_yaml_q(m_label)}",
+            "    type: mieru",
+            f"    server: {_yaml_q(pub_ip)}",
+            f"    port-range: {_yaml_q(m_port_val)}" if "-" in m_port_val else f"    port: {int(m_port_val)}",
+            f"    transport: {m_proto}",
+            f"    username: {_yaml_q(m_user)}",
+            f"    password: {_yaml_q(m_pass)}",
+            "    multiplexing: MULTIPLEXING_LOW",
+            "    handshake-mode: HANDSHAKE_STANDARD",
+            "    udp: true",
+        ])
+
+if en_tt and tt_user and tt_pass and tt_port and pub_ip:
+    karing_yaml_lines.extend([
+        '  - name: "Omega-TrustTunnel"',
+        "    type: trusttunnel",
+        f"    server: {_yaml_q(pub_ip)}",
+        f"    port: {int(tt_port)}",
+        f"    username: {_yaml_q(tt_user)}",
+        f"    password: {_yaml_q(tt_pass)}",
+        f"    sni: {_yaml_q(tt_host)}",
+        "    quic: true",
+        "    udp: true",
+    ])
+
+karing_sub_yaml = "\n".join(karing_yaml_lines) + "\n"
+karing_yaml_filename = f"{telemt_sec.get('config_name', 'subscription')}.yaml"
+
 # 4. AmneziaWG 3.1 (.conf + vpn:// Base64URL Qt qCompress) — I1 без тегов c и t
 if en_awg:
     raw_i1 = str(awg_sec.get("i1") or "")
@@ -1831,6 +1960,8 @@ payload = {
         "karing_sub_url": karing_sub_url,
         "karing_url": karing_url,
         "karing_sub_b64": karing_sub_b64,
+        "karing_sub_yaml": karing_sub_yaml,
+        "karing_yaml_filename": karing_yaml_filename,
         "sub_filename": f"{telemt_sec.get('config_name', 'subscription')}.txt",
         "vless_uri": vless_uri,
         "vless_grpc_uri": vless_grpc_uri,

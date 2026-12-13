@@ -10,7 +10,7 @@
 
 - **Бинарник и пользователь:** `/opt/trusttunnel/bin/trusttunnel_endpoint`, системный пользователь `trusttunnel` (без login shell).
 - **Служба:** `trusttunnel.service` с ограничениями systemd (`ProtectSystem=strict`, `NoNewPrivileges=true`, `ReadOnlyPaths`) и перезагрузкой без разрыва процесса через `SIGHUP` (`ExecReload`).
-- **Порт и транспорты:** один выделенный внешний порт (по умолчанию `10443`, настраиваемый в `1024–65535`) одновременно для **TCP (HTTP/2 TLS 1.2+)** и **UDP (HTTP/3 QUIC)** с автоматическим fallback на HTTP/2 при блокировке UDP.
+- **Порт и транспорты:** один выделенный внешний порт (по умолчанию `11443`, настраиваемый в `1024–65535`) одновременно для **TCP (HTTP/2 TLS 1.2+)** и **UDP (HTTP/3 QUIC)** с автоматическим fallback на HTTP/2 при блокировке UDP.
 - **Firewall:** изолированный файл `/etc/nftables.d/tables/60-trusttunnel.nft` (подключается через `include "/etc/nftables.d/tables/*.nft"`).
 - **TLS и домены (Вариант A):**
   - В режиме ACME DNS-01 Wildcard (`lego`): отдельный нейтральный поддомен `domains.roles.trusttunnel` и изолированная копия wildcard-сертификата в `/var/lib/trusttunnel/cert/` с автопродлением через `omega-acme-renew.timer` + `SIGHUP`.
@@ -22,7 +22,7 @@
 
 - Официальный deep-link `tt://?...` (генерируется штатным бинарником `trusttunnel_endpoint --format deeplink --name Omega-TrustTunnel`) публикуется:
   - в разделе **TrustTunnel** веб-портала (с кнопкой копирования и QR-кодом);
-  - внутри Base64-подписки **Karing** (`/sub/<token>`).
+  - внутри Clash/Mihomo YAML-подписки **Karing** (`/sub/<token>`, для legacy Base64 доступен `/sub/<token>?format=base64`).
 - Полный клиентский конфиг `trusttunnel_client.toml` доступен на портале для копирования и скачивания (`/download/trusttunnel_client.toml`).
 - Поддерживаемые клиенты: официальные TrustTunnel Flutter Client (Android, iOS, macOS) и TrustTunnel CLI (Linux, Windows, macOS), Karing, Shadowrocket, FreeTunnel.
 

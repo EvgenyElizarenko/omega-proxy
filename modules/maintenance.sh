@@ -763,7 +763,7 @@ _maint_show_access_summary() {
     ui_line
     if [[ -n "$sub_tok" && "$portal_d" != "-" ]]; then
         printf '  HAPP JSON URL:      https://%s/sub/happ/%s\n' "$portal_d" "$sub_tok"
-        printf '  Karing Base64 URL:  https://%s/sub/%s\n' "$portal_d" "$sub_tok"
+        printf '  Karing Sub URL:     https://%s/sub/%s\n' "$portal_d" "$sub_tok"
     fi
 
     if ui_confirm "Показать пароль портала на экране (в лог не записывается)?" "N"; then

@@ -388,7 +388,7 @@ secrets_ensure_trusttunnel() {
         .trusttunnel = ((.trusttunnel // {}) + {
             user: $u,
             password: $p,
-            port: ((.trusttunnel.port // 10443)),
+            port: ((.trusttunnel.port // 11443)),
             tls_profile: ((.trusttunnel.tls_profile // "")),
             client_random_auth_key: $crak
         })

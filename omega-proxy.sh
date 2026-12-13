@@ -25,12 +25,12 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
     ["core/acme.sh"]="8407deadd5f3bf9711b0df34a5498e01ce8876da3f32299c56dea9710ce2d75c"
     ["core/backup.sh"]="5ea9f6f988c1a44c9b5210b1b919526b113575700bd95bdbba68814a5f163c67"
     ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
-    ["core/constants.sh"]="0c8ed49e49ad3f585915fdf43658071aac30ca9c0e4fa8b8d8f7a280cface482"
+    ["core/constants.sh"]="9c5c8ac9c1c2cf07424772747553c14d2cbb30aa2ffca074658f564b82d90c1b"
     ["core/domains.sh"]="4a1b2900573d8368420e5ccdd1528725245d90c341f735867bcfda1507e7063a"
     ["core/lock.sh"]="d0454335b4946012536ca3c7af262930f2e103373b7443e049aeae488d86e33e"
     ["core/logging.sh"]="e02bc53d9c51d71ce723f6e06626c57f703a39d1c7215ae21e82f951395b8f2f"
     ["core/resources.sh"]="d7fc68f896667a1506ff2c65cbb2770bed2dc08138a384e9f1484f339b2024ed"
-    ["core/secrets.sh"]="505e748f946de209c99972d66e29b61dc499860d566d0e83cfc400931a586de7"
+    ["core/secrets.sh"]="48987fe31b08ec1197a96ac16ae7d88d3b3589e57bc44b195b42e32be047c6b9"
     ["core/state.sh"]="b4daee03e28828444c7a4975eab15e64c3c26a6bbf8a557532eccd1cabc6a9ad"
     ["core/transaction.sh"]="565725c8d61c2b6aacb7538803cf78c22d9503ec575cdacac8281ee87f8fce52"
     ["core/ui.sh"]="f0116bce00c3cbe3b9b517ff78020f102492d5db94bed45cb3c803d3084bca61"
@@ -38,14 +38,14 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
     ["modules/caddy.sh"]="a4ea0b7f3521c00d995b59febbf848d14a9284cd30624e88fa7e191df4bf596d"
     ["modules/decoys.sh"]="cb4f7d7db69215b12e2f215445a7345601f0b96752b53db3af5b4625101f6b98"
     ["modules/init_server.sh"]="9027128254663ac9a57199529e8991e25f61b3722349df067c88f405e53ccd45"
-    ["modules/maintenance.sh"]="c0fd71e98f53574d0d8db0570af5ebb07eacfe0bdf955367eea2ebf31d4dec4a"
+    ["modules/maintenance.sh"]="0b23f07bb5c616d061dd1a78eb5c3fdb271d7a20b12de3c53f095a5daa8f3665"
     ["modules/mieru.sh"]="9d4e0060a72a1b5be3a0ebaa6ee5f9611aa56dd344dc1b1c0e6ee5db91591da2"
     ["modules/migrate.sh"]="e1cc0121b360cdd55cb4f784d8a8ddc90573b10b080ae71a40e2332dac3d2d04"
-    ["modules/portal.sh"]="cc0143204453405b6c3fa58a2d766cd88a47085f01072e07a9fc3b33772fce59"
+    ["modules/portal.sh"]="8f50dc80242aefbdaea94913b9f5aac5adece5a4f709dddaa67cdff2e49e3359"
     ["modules/reinstall.sh"]="da6740557473a5a6eea996d86a27d2620d505793a9a5ae5f6de1ff378cb64ead"
     ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
     ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"
-    ["modules/trusttunnel.sh"]="fca0a9d5249b8e8c32a2d09f74a31f365137e48fdd7117ebd1df9369deec75a5"
+    ["modules/trusttunnel.sh"]="288b3f25ed95b5190f014c67fc2540546125dcca2cceecaf4a12d6c94c1c6ed6"
     ["modules/xray.sh"]="b5ee444972fcee19220afeb3bf33ea13daf8ae4aa6a04d712400a7c01252ad42"
 )
 # END_OMEGA_MANIFEST
@@ -264,6 +264,28 @@ _omega_sync_local_sha256sums() {
             printf '%s  %s\n' "$(_omega_sha256_of "$rel")" "$rel" >> "$tmp_sums"
         done < <(find . -maxdepth 2 -type f -name '*.sh' | sed 's|^\./||' | LC_ALL=C sort)
     ); then
+        _omega_apply_target_perms "$tmp_sums" "$OMEGA_ROOT" 0640
+        mv -f "$tmp_sums" "$sums_file"
+    else
+        rm -f "$tmp_sums"
+        return 1
+    fi
+}
+
+_omega_sync_self_in_local_sha256sums() {
+    local sums_file="${OMEGA_ROOT}/SHA256SUMS"
+    [[ -f "$sums_file" && -w "$OMEGA_ROOT" ]] || return 0
+    if grep -Eq ' [ *](patch|docs|scripts)/| [ *]RELEASE\.txt$' "$sums_file"; then
+        return 0
+    fi
+    local self_hash cur_hash tmp_sums
+    self_hash="$(_omega_sha256_of "${OMEGA_ROOT}/omega-proxy.sh")" || return 0
+    cur_hash="$(awk '$2 ~ /^(\*|\.?\/)?omega-proxy\.sh$/ {print tolower($1); exit}' "$sums_file" 2>/dev/null || true)"
+    [[ "$cur_hash" == "$self_hash" ]] && return 0
+
+    tmp_sums="$(mktemp "${OMEGA_ROOT}/.SHA256SUMS.XXXXXX")" || return 1
+    if { awk '$2 !~ /^(\*|\.?\/)?omega-proxy\.sh$/' "$sums_file"; printf '%s  omega-proxy.sh\n' "$self_hash"; } \
+        | LC_ALL=C sort -k2,2 > "$tmp_sums"; then
         _omega_apply_target_perms "$tmp_sums" "$OMEGA_ROOT" 0640
         mv -f "$tmp_sums" "$sums_file"
     else
@@ -616,7 +638,7 @@ _omega_print_install_summary() {
     printf '  [HAPP JSON + маршрутизация]\n'
     printf '    URL подписки: %s\n' "${happ_sub_url:--}"
     printf '    Deep Link:    %s\n' "${happ_url:--}"
-    printf '  [Karing Base64]\n'
+    printf '  [Karing Clash YAML]\n'
     printf '    URL подписки: %s\n' "${karing_sub_url:--}"
     printf '    Deep Link:    %s\n' "${karing_url:--}"
     ui_line
@@ -865,6 +887,9 @@ main() {
     check_root_privileges
     log_init
     lock_acquire
+
+    # Синхронизация записи omega-proxy.sh в локальном кэше SHA256SUMS при обновлении загрузчика
+    _omega_sync_self_in_local_sha256sums
 
     # Проверка целостности SHA-256 перед выполнением логики
     verify_script_integrity "$OMEGA_ROOT"
