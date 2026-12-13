@@ -70,7 +70,8 @@ _maint_status_and_audit() {
     svcs+=(omega-portal.service nftables.service fail2ban.service)
     local svc st
     for svc in "${svcs[@]}"; do
-        st="$(systemctl is-active "$svc" 2>/dev/null || echo "inactive")"
+        st="$(systemctl is-active "$svc" 2>/dev/null || true)"
+        [[ -z "$st" ]] && st="inactive"
         if [[ "$st" == "active" ]]; then
             printf '  %b[ACTIVE]%b   %s\n' "$UI_GREEN" "$UI_RESET" "$svc"
         else

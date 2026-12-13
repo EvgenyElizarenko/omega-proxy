@@ -94,7 +94,7 @@ index c4f75c9..ff94f34 100644
      chmod 0750 "$OMEGA_ACME_RENEW_SCRIPT"
      chown root:root "$OMEGA_ACME_RENEW_SCRIPT"
 diff --git a/core/backup.sh b/core/backup.sh
-index eba150f..e9597b6 100644
+index eba150f..0f82bb5 100644
 --- a/core/backup.sh
 +++ b/core/backup.sh
 @@ -1,5 +1,7 @@
@@ -146,7 +146,7 @@ index eba150f..e9597b6 100644
      )
      local rel
      for rel in "${candidates[@]}"; do
-@@ -57,6 +79,225 @@ _backup_collect_paths() {
+@@ -57,6 +79,283 @@ _backup_collect_paths() {
      done
  }
  
@@ -345,6 +345,47 @@ index eba150f..e9597b6 100644
 +    fi
 +}
 +
++# Очистка управляемых drop-in каталогов перед полной распаковкой (удаляет «хвосты» от прерванных операций)
++_backup_clean_managed_dropins() {
++    local archive_file="$1"
++    local listing=""
++    listing="$(age -d -i "$OMEGA_BACKUP_KEY_FILE" "$archive_file" | tar -tzf - 2>/dev/null || true)"
++    [[ -z "$listing" ]] && return 0
++
++    local rel_dir
++    for rel_dir in "etc/caddy/conf.d" "etc/nftables.d/tables" "etc/nftables.d/forward"; do
++        if [[ -d "/${rel_dir}" ]] && grep -Eq "(^|\./)${rel_dir}/" <<< "$listing"; then
++            find "/${rel_dir}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
++        fi
++    done
++}
++
++# Выравнивание владельцев файлов по именам пользователей (защита от смещения числовых UID/GID)
++_backup_normalize_restored_ownership() {
++    local mita_u="${OMEGA_MIERU_USER:-mita}"
++    local mita_dir="${OMEGA_MIERU_ETC_DIR:-/etc/mita}"
++    if [[ -d "$mita_dir" ]] && id -u "$mita_u" >/dev/null 2>&1; then
++        chown "root:${mita_u}" "$mita_dir" 2>/dev/null || true
++        find "$mita_dir" -maxdepth 1 -type f -exec chown "${mita_u}:${mita_u}" {} + 2>/dev/null || true
++    fi
++
++    local tt_u="${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}"
++    local tt_etc="${OMEGA_TRUSTTUNNEL_ETC_DIR:-/etc/trusttunnel}"
++    local tt_cert="${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
++    if id -u "$tt_u" >/dev/null 2>&1; then
++        [[ -d "$tt_etc" ]] && chown -R "root:${tt_u}" "$tt_etc" 2>/dev/null || true
++        [[ -d "$tt_cert" ]] && chown -R "root:${tt_u}" "$tt_cert" 2>/dev/null || true
++    fi
++
++    local mtp_u="${OMEGA_TELEMT_MTPROTO_USER:-telemt-mtproto}"
++    local mtp_etc="${OMEGA_TELEMT_MTPROTO_ETC_DIR:-/etc/telemt-mtproto}"
++    local mtp_tls="${OMEGA_TELEMT_MTPROTO_TLSFRONT_DIR:-/var/lib/telemt-mtproto/tlsfront}"
++    if id -u "$mtp_u" >/dev/null 2>&1; then
++        [[ -d "$mtp_etc" ]] && chown -R "root:${mtp_u}" "$mtp_etc" 2>/dev/null || true
++        [[ -d "$mtp_tls" ]] && chown -R "${mtp_u}:${mtp_u}" "$mtp_tls" 2>/dev/null || true
++    fi
++}
++
 +# Перезапуск и включение автозапуска всех служб, активных в восстановленной конфигурации
 +backup_restart_restored_services() {
 +    chown -R caddy:caddy /var/log/caddy 2>/dev/null || true
@@ -355,10 +396,27 @@ index eba150f..e9597b6 100644
 +        local cfg="${OMEGA_CONFIG_FILE:-/etc/omega-proxy/config.json}"
 +        jq -e '.protocols.amneziawg == true' "$cfg" >/dev/null 2>&1 && svcs+=("awg-quick@awg0.service")
 +        jq -e '.protocols.telemt == true' "$cfg" >/dev/null 2>&1 && svcs+=(telemt.service tproxy-server.service)
-+        jq -e '.protocols.mieru == true' "$cfg" >/dev/null 2>&1 && svcs+=(mita.service)
-+        jq -e '.protocols.telemt_mtproto == true' "$cfg" >/dev/null 2>&1 && svcs+=(telemt-mtproto.service)
-+        jq -e '.protocols.trusttunnel == true' "$cfg" >/dev/null 2>&1 && svcs+=(trusttunnel.service)
++        jq -e '.protocols.mieru == true' "$cfg" >/dev/null 2>&1 \
++            && [[ -x "${OMEGA_MIERU_BIN:-/usr/local/bin/mita}" ]] && svcs+=(mita.service)
++        jq -e '.protocols.telemt_mtproto == true' "$cfg" >/dev/null 2>&1 \
++            && [[ -x "${OMEGA_TELEMT_MTPROTO_BIN:-/opt/telemt-mtproto/bin/telemt-mtproto}" ]] && svcs+=(telemt-mtproto.service)
++        jq -e '.protocols.trusttunnel == true' "$cfg" >/dev/null 2>&1 \
++            && [[ -x "${OMEGA_TRUSTTUNNEL_BIN:-/opt/trusttunnel/bin/trusttunnel_endpoint}" ]] && svcs+=(trusttunnel.service)
 +    fi
++
++    # Отключаем осиротевшие опциональные юниты без бинарников, чтобы не уходили в цикл 203/EXEC
++    local opt_pair opt_svc opt_bin
++    for opt_pair in \
++        "mita.service:${OMEGA_MIERU_BIN:-/usr/local/bin/mita}" \
++        "telemt-mtproto.service:${OMEGA_TELEMT_MTPROTO_BIN:-/opt/telemt-mtproto/bin/telemt-mtproto}" \
++        "trusttunnel.service:${OMEGA_TRUSTTUNNEL_BIN:-/opt/trusttunnel/bin/trusttunnel_endpoint}"; do
++        opt_svc="${opt_pair%%:*}"
++        opt_bin="${opt_pair#*:}"
++        if [[ ! -x "$opt_bin" ]] && systemctl cat "$opt_svc" >/dev/null 2>&1; then
++            systemctl stop "$opt_svc" 2>/dev/null || true
++            systemctl disable "$opt_svc" 2>/dev/null || true
++        fi
++    done
 +
 +    local svc
 +    for svc in "${svcs[@]}"; do
@@ -372,7 +430,7 @@ index eba150f..e9597b6 100644
  # Создание верифицированного шифрованного бэкапа
  # Использование: backup_create <op_type> [out_var_name]
  backup_create() {
-@@ -131,6 +372,21 @@ backup_create() {
+@@ -131,6 +430,21 @@ backup_create() {
          }' > "$manifest_file"
      chmod 0600 "$manifest_file"
  
@@ -394,7 +452,7 @@ index eba150f..e9597b6 100644
      (
          cd "$stage_dir" || exit 1
          sha256sum backup.tar.gz.age manifest.json > SHA256SUMS
-@@ -149,8 +405,8 @@ backup_create() {
+@@ -149,8 +463,8 @@ backup_create() {
      chmod 0700 "$dest_dir"
      chmod 0600 "${dest_dir}/backup.tar.gz.age" "${dest_dir}/manifest.json" "${dest_dir}/SHA256SUMS"
  
@@ -405,7 +463,7 @@ index eba150f..e9597b6 100644
  
      if [[ -n "$__out_var" ]]; then
          printf -v "$__out_var" '%s' "$backup_id"
-@@ -178,6 +434,8 @@ backup_verify() {
+@@ -178,6 +492,8 @@ backup_verify() {
          return 1
      fi
  
@@ -414,21 +472,17 @@ index eba150f..e9597b6 100644
      log_success "backup" "Целостность и расшифровка резервной копии '${backup_id}' подтверждены."
      return 0
  }
-@@ -198,10 +456,22 @@ backup_restore() {
+@@ -198,10 +514,18 @@ backup_restore() {
              return 1
          fi
      else
 +        _backup_ensure_restore_users "${dir}/backup.tar.gz.age"
++        _backup_clean_managed_dropins "${dir}/backup.tar.gz.age"
          if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar -xzpf - -C /; then
              log_error "backup" "Ошибка полного восстановления из '${backup_id}'."
              return 1
          fi
-+        local mita_u="${OMEGA_MIERU_USER:-mita}"
-+        local mita_dir="${OMEGA_MIERU_ETC_DIR:-/etc/mita}"
-+        if [[ -d "$mita_dir" ]] && id -u "$mita_u" >/dev/null 2>&1; then
-+            chown "root:${mita_u}" "$mita_dir" 2>/dev/null || true
-+            find "$mita_dir" -maxdepth 1 -type f -exec chown "${mita_u}:${mita_u}" {} + 2>/dev/null || true
-+        fi
++        _backup_normalize_restored_ownership
 +        if ! _backup_restore_binaries "${dir}/manifest.json"; then
 +            log_error "backup" "Ошибка восстановления бинарников из CAS-хранилища для '${backup_id}'."
 +            return 1
@@ -437,7 +491,7 @@ index eba150f..e9597b6 100644
      fi
  
      log_success "backup" "Восстановление из резервной копии '${backup_id}' завершено."
-@@ -222,16 +492,16 @@ backup_rotate() {
+@@ -222,16 +546,16 @@ backup_rotate() {
      done < <(find "$OMEGA_BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d | sort)
  
      local total="${#auto_dirs[@]}"
@@ -903,10 +957,10 @@ index 0000000..da9ead1
 +sudo nft -n list chain inet omega_filter input
 +```
 diff --git a/modules/maintenance.sh b/modules/maintenance.sh
-index a37bd10..1950a01 100644
+index a37bd10..88cb1d2 100644
 --- a/modules/maintenance.sh
 +++ b/modules/maintenance.sh
-@@ -66,6 +66,7 @@ _maint_status_and_audit() {
+@@ -66,10 +66,12 @@ _maint_status_and_audit() {
      protocols_is_enabled telemt && svcs+=(telemt.service tproxy-server.service)
      protocols_is_enabled mieru && svcs+=(mita.service)
      protocols_is_enabled telemt_mtproto && svcs+=(telemt-mtproto.service)
@@ -914,7 +968,13 @@ index a37bd10..1950a01 100644
      svcs+=(omega-portal.service nftables.service fail2ban.service)
      local svc st
      for svc in "${svcs[@]}"; do
-@@ -321,9 +322,10 @@ _maint_rotate_menu() {
+-        st="$(systemctl is-active "$svc" 2>/dev/null || echo "inactive")"
++        st="$(systemctl is-active "$svc" 2>/dev/null || true)"
++        [[ -z "$st" ]] && st="inactive"
+         if [[ "$st" == "active" ]]; then
+             printf '  %b[ACTIVE]%b   %s\n' "$UI_GREEN" "$UI_RESET" "$svc"
+         else
+@@ -321,9 +323,10 @@ _maint_rotate_menu() {
          printf '  7. Mieru (логин и пароль Mieru)\n'
          printf '  8. Полная ротация ВСЕХ протоколов и токена портала\n'
          printf '  9. TeleMT MTProto (секрет ee, порт сохраняется)\n'
@@ -926,7 +986,7 @@ index a37bd10..1950a01 100644
          IFS= read -r r_choice || return 0
  
          case "$r_choice" in
-@@ -419,11 +421,13 @@ _maint_rotate_menu() {
+@@ -419,11 +422,13 @@ _maint_rotate_menu() {
                      protocols_is_enabled telemt && { secrets_ensure_telemt --rotate || return 1; }
                      protocols_is_enabled mieru && { secrets_ensure_mieru --rotate || return 1; }
                      protocols_is_enabled telemt_mtproto && { secrets_ensure_telemt_mtproto --rotate || return 1; }
@@ -941,7 +1001,7 @@ index a37bd10..1950a01 100644
                          log_success "maintenance" "Полная ротация установленных протоколов и токена портала завершена (логин/пароль портала сохранены)."
                      fi
                  fi
-@@ -437,11 +441,19 @@ _maint_rotate_menu() {
+@@ -437,11 +442,19 @@ _maint_rotate_menu() {
                  fi
                  ui_pause
                  ;;
@@ -962,7 +1022,7 @@ index a37bd10..1950a01 100644
                  ;;
          esac
      done
-@@ -541,9 +553,10 @@ _maint_update_menu() {
+@@ -541,9 +554,10 @@ _maint_update_menu() {
          printf '  5. Обновить бинарник Mieru (mita, SHA-256)\n'
          printf '  6. Обновить ВСЁ последовательно\n'
          printf '  7. Обновить бинарник TeleMT MTProto (SHA-256, независимо от Web Proxy)\n'
@@ -974,7 +1034,7 @@ index a37bd10..1950a01 100644
          IFS= read -r u_choice || return 0
  
          case "$u_choice" in
-@@ -572,12 +585,14 @@ _maint_update_menu() {
+@@ -572,12 +586,14 @@ _maint_update_menu() {
                      if protocols_is_enabled telemt; then upd_mods+=("modules/telemt.sh"); fi
                      if protocols_is_enabled mieru; then upd_mods+=("modules/mieru.sh"); fi
                      if protocols_is_enabled telemt_mtproto; then upd_mods+=("modules/telemt_mtproto.sh"); fi
@@ -989,7 +1049,7 @@ index a37bd10..1950a01 100644
                              && _maint_update_caddy
                      fi
                  fi
-@@ -591,8 +606,16 @@ _maint_update_menu() {
+@@ -591,8 +607,16 @@ _maint_update_menu() {
                  fi
                  ui_pause
                  ;;
@@ -1007,7 +1067,7 @@ index a37bd10..1950a01 100644
          esac
      done
  }
-@@ -643,10 +666,7 @@ _maint_backups_menu() {
+@@ -643,10 +667,7 @@ _maint_backups_menu() {
                  if ui_confirm "Перезаписать текущие конфиги и секреты снимком '${bid}' и перезапустить службы?" "N"; then
                      backup_create "pre-manual-restore" >/dev/null || true
                      if backup_restore "$bid"; then
@@ -1019,7 +1079,7 @@ index a37bd10..1950a01 100644
                          log_success "maintenance" "Восстановление из '${bid}' и перезапуск служб завершены."
                      fi
                  fi
-@@ -727,10 +747,20 @@ _maint_show_access_summary() {
+@@ -727,10 +748,20 @@ _maint_show_access_summary() {
      else
          printf '  TeleMT MTProto:     [отключён]\n'
      fi
@@ -1041,7 +1101,7 @@ index a37bd10..1950a01 100644
      fi
  
      if ui_confirm "Показать пароль портала на экране (в лог не записывается)?" "N"; then
-@@ -754,9 +784,10 @@ maintenance_menu_run() {
+@@ -754,9 +785,10 @@ maintenance_menu_run() {
          printf '  7. Сводка доступов, доменов и URL подписок\n'
          printf '  8. Управление Mieru (установка, служба, обновление, удаление)\n'
          printf '  9. Управление TeleMT MTProto (установка, служба, обновление, удаление)\n'
@@ -1053,7 +1113,7 @@ index a37bd10..1950a01 100644
          IFS= read -r m_choice || return 0
  
          case "$m_choice" in
-@@ -773,6 +804,9 @@ maintenance_menu_run() {
+@@ -773,6 +805,9 @@ maintenance_menu_run() {
                  if protocols_is_enabled telemt_mtproto || [[ -f "${OMEGA_TELEMT_MTPROTO_CONF:-/etc/telemt-mtproto/config.toml}" ]]; then
                      rot_mods+=("modules/telemt_mtproto.sh")
                  fi
@@ -1063,7 +1123,7 @@ index a37bd10..1950a01 100644
                  if _maint_require_modules "${rot_mods[@]}"; then
                      _maint_rotate_menu
                  else
-@@ -796,8 +830,15 @@ maintenance_menu_run() {
+@@ -796,8 +831,15 @@ maintenance_menu_run() {
                      ui_pause
                  fi
                  ;;
@@ -2861,7 +2921,7 @@ index 0000000..d1498a4
 +    done
 +}
 diff --git a/omega-proxy.sh b/omega-proxy.sh
-index 08bb3ee..35687e6 100755
+index 08bb3ee..cca4ad2 100755
 --- a/omega-proxy.sh
 +++ b/omega-proxy.sh
 @@ -10,10 +10,10 @@ unset HISTFILE
@@ -2885,7 +2945,7 @@ index 08bb3ee..35687e6 100755
 -    ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
 -    ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
 +    ["core/acme.sh"]="8407deadd5f3bf9711b0df34a5498e01ce8876da3f32299c56dea9710ce2d75c"
-+    ["core/backup.sh"]="8ea5477c188fccf6011f99c9be2336053cf38bf3acb04ed6a55ea50021c5b1a3"
++    ["core/backup.sh"]="960b06e971bce4ed20a00f23fa74ba6e6c8ab2b84053bbd135efa32bd2f8a2e6"
      ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
 -    ["core/constants.sh"]="750b6e8eb3311b4b89955858a21de0d8e3cce0942dfed02fb4200ace5491eaeb"
 -    ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
@@ -2910,7 +2970,7 @@ index 08bb3ee..35687e6 100755
 -    ["modules/migrate.sh"]="30727d53aaeaf36af15d939341b7e723d0e387c15089e39819c32bc14303f547"
 -    ["modules/portal.sh"]="5a12c603e0be3c0073a29f792593a446fe135550ea0592119a49b26ef3415fa1"
 -    ["modules/reinstall.sh"]="ec104e8186e33d99df8627b9c5d252bd8c4547e45b0b6ac07cb33832e64e1dc6"
-+    ["modules/maintenance.sh"]="2a7ee54ec801f6e45a6d4c2371fd16b148460b643820288c8086193a27e0336c"
++    ["modules/maintenance.sh"]="03426fe37c7970b2d43f82ee1d733c09cd7d6e03aad8b28e51493936a3bf8140"
 +    ["modules/mieru.sh"]="5cf2ec787ed5d5cd0bc6cb2ae84f27a298fc71040fb1cd97caf7c7fe82b6b915"
 +    ["modules/migrate.sh"]="e1cc0121b360cdd55cb4f784d8a8ddc90573b10b080ae71a40e2332dac3d2d04"
 +    ["modules/portal.sh"]="26c157e1068a8e7ca576e34252eae296e5a22b44f500269e1db1e2951c195754"

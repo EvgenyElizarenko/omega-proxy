@@ -274,6 +274,47 @@ _backup_ensure_restore_users() {
     fi
 }
 
+# Очистка управляемых drop-in каталогов перед полной распаковкой (удаляет «хвосты» от прерванных операций)
+_backup_clean_managed_dropins() {
+    local archive_file="$1"
+    local listing=""
+    listing="$(age -d -i "$OMEGA_BACKUP_KEY_FILE" "$archive_file" | tar -tzf - 2>/dev/null || true)"
+    [[ -z "$listing" ]] && return 0
+
+    local rel_dir
+    for rel_dir in "etc/caddy/conf.d" "etc/nftables.d/tables" "etc/nftables.d/forward"; do
+        if [[ -d "/${rel_dir}" ]] && grep -Eq "(^|\./)${rel_dir}/" <<< "$listing"; then
+            find "/${rel_dir}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
+        fi
+    done
+}
+
+# Выравнивание владельцев файлов по именам пользователей (защита от смещения числовых UID/GID)
+_backup_normalize_restored_ownership() {
+    local mita_u="${OMEGA_MIERU_USER:-mita}"
+    local mita_dir="${OMEGA_MIERU_ETC_DIR:-/etc/mita}"
+    if [[ -d "$mita_dir" ]] && id -u "$mita_u" >/dev/null 2>&1; then
+        chown "root:${mita_u}" "$mita_dir" 2>/dev/null || true
+        find "$mita_dir" -maxdepth 1 -type f -exec chown "${mita_u}:${mita_u}" {} + 2>/dev/null || true
+    fi
+
+    local tt_u="${OMEGA_TRUSTTUNNEL_USER:-trusttunnel}"
+    local tt_etc="${OMEGA_TRUSTTUNNEL_ETC_DIR:-/etc/trusttunnel}"
+    local tt_cert="${OMEGA_TRUSTTUNNEL_CERT_DIR:-/var/lib/trusttunnel/cert}"
+    if id -u "$tt_u" >/dev/null 2>&1; then
+        [[ -d "$tt_etc" ]] && chown -R "root:${tt_u}" "$tt_etc" 2>/dev/null || true
+        [[ -d "$tt_cert" ]] && chown -R "root:${tt_u}" "$tt_cert" 2>/dev/null || true
+    fi
+
+    local mtp_u="${OMEGA_TELEMT_MTPROTO_USER:-telemt-mtproto}"
+    local mtp_etc="${OMEGA_TELEMT_MTPROTO_ETC_DIR:-/etc/telemt-mtproto}"
+    local mtp_tls="${OMEGA_TELEMT_MTPROTO_TLSFRONT_DIR:-/var/lib/telemt-mtproto/tlsfront}"
+    if id -u "$mtp_u" >/dev/null 2>&1; then
+        [[ -d "$mtp_etc" ]] && chown -R "root:${mtp_u}" "$mtp_etc" 2>/dev/null || true
+        [[ -d "$mtp_tls" ]] && chown -R "${mtp_u}:${mtp_u}" "$mtp_tls" 2>/dev/null || true
+    fi
+}
+
 # Перезапуск и включение автозапуска всех служб, активных в восстановленной конфигурации
 backup_restart_restored_services() {
     chown -R caddy:caddy /var/log/caddy 2>/dev/null || true
@@ -284,10 +325,27 @@ backup_restart_restored_services() {
         local cfg="${OMEGA_CONFIG_FILE:-/etc/omega-proxy/config.json}"
         jq -e '.protocols.amneziawg == true' "$cfg" >/dev/null 2>&1 && svcs+=("awg-quick@awg0.service")
         jq -e '.protocols.telemt == true' "$cfg" >/dev/null 2>&1 && svcs+=(telemt.service tproxy-server.service)
-        jq -e '.protocols.mieru == true' "$cfg" >/dev/null 2>&1 && svcs+=(mita.service)
-        jq -e '.protocols.telemt_mtproto == true' "$cfg" >/dev/null 2>&1 && svcs+=(telemt-mtproto.service)
-        jq -e '.protocols.trusttunnel == true' "$cfg" >/dev/null 2>&1 && svcs+=(trusttunnel.service)
+        jq -e '.protocols.mieru == true' "$cfg" >/dev/null 2>&1 \
+            && [[ -x "${OMEGA_MIERU_BIN:-/usr/local/bin/mita}" ]] && svcs+=(mita.service)
+        jq -e '.protocols.telemt_mtproto == true' "$cfg" >/dev/null 2>&1 \
+            && [[ -x "${OMEGA_TELEMT_MTPROTO_BIN:-/opt/telemt-mtproto/bin/telemt-mtproto}" ]] && svcs+=(telemt-mtproto.service)
+        jq -e '.protocols.trusttunnel == true' "$cfg" >/dev/null 2>&1 \
+            && [[ -x "${OMEGA_TRUSTTUNNEL_BIN:-/opt/trusttunnel/bin/trusttunnel_endpoint}" ]] && svcs+=(trusttunnel.service)
     fi
+
+    # Отключаем осиротевшие опциональные юниты без бинарников, чтобы не уходили в цикл 203/EXEC
+    local opt_pair opt_svc opt_bin
+    for opt_pair in \
+        "mita.service:${OMEGA_MIERU_BIN:-/usr/local/bin/mita}" \
+        "telemt-mtproto.service:${OMEGA_TELEMT_MTPROTO_BIN:-/opt/telemt-mtproto/bin/telemt-mtproto}" \
+        "trusttunnel.service:${OMEGA_TRUSTTUNNEL_BIN:-/opt/trusttunnel/bin/trusttunnel_endpoint}"; do
+        opt_svc="${opt_pair%%:*}"
+        opt_bin="${opt_pair#*:}"
+        if [[ ! -x "$opt_bin" ]] && systemctl cat "$opt_svc" >/dev/null 2>&1; then
+            systemctl stop "$opt_svc" 2>/dev/null || true
+            systemctl disable "$opt_svc" 2>/dev/null || true
+        fi
+    done
 
     local svc
     for svc in "${svcs[@]}"; do
@@ -457,16 +515,12 @@ backup_restore() {
         fi
     else
         _backup_ensure_restore_users "${dir}/backup.tar.gz.age"
+        _backup_clean_managed_dropins "${dir}/backup.tar.gz.age"
         if ! age -d -i "$OMEGA_BACKUP_KEY_FILE" "${dir}/backup.tar.gz.age" | tar -xzpf - -C /; then
             log_error "backup" "Ошибка полного восстановления из '${backup_id}'."
             return 1
         fi
-        local mita_u="${OMEGA_MIERU_USER:-mita}"
-        local mita_dir="${OMEGA_MIERU_ETC_DIR:-/etc/mita}"
-        if [[ -d "$mita_dir" ]] && id -u "$mita_u" >/dev/null 2>&1; then
-            chown "root:${mita_u}" "$mita_dir" 2>/dev/null || true
-            find "$mita_dir" -maxdepth 1 -type f -exec chown "${mita_u}:${mita_u}" {} + 2>/dev/null || true
-        fi
+        _backup_normalize_restored_ownership
         if ! _backup_restore_binaries "${dir}/manifest.json"; then
             log_error "backup" "Ошибка восстановления бинарников из CAS-хранилища для '${backup_id}'."
             return 1
