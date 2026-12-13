@@ -23,7 +23,7 @@ readonly OMEGA_FETCH_MIN_FREE_KB="${OMEGA_FETCH_MIN_FREE_KB:-5120}"
 # BEGIN_OMEGA_MANIFEST
 declare -rA _OMEGA_MANIFEST_SHA256=(
     ["core/acme.sh"]="8407deadd5f3bf9711b0df34a5498e01ce8876da3f32299c56dea9710ce2d75c"
-    ["core/backup.sh"]="5ea9f6f988c1a44c9b5210b1b919526b113575700bd95bdbba68814a5f163c67"
+    ["core/backup.sh"]="b87518465a64df7ad92220b1685352f697596752dd957527117e19afb5fd9465"
     ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
     ["core/constants.sh"]="9c5c8ac9c1c2cf07424772747553c14d2cbb30aa2ffca074658f564b82d90c1b"
     ["core/domains.sh"]="4a1b2900573d8368420e5ccdd1528725245d90c341f735867bcfda1507e7063a"
@@ -41,7 +41,7 @@ declare -rA _OMEGA_MANIFEST_SHA256=(
     ["modules/maintenance.sh"]="0b23f07bb5c616d061dd1a78eb5c3fdb271d7a20b12de3c53f095a5daa8f3665"
     ["modules/mieru.sh"]="9d4e0060a72a1b5be3a0ebaa6ee5f9611aa56dd344dc1b1c0e6ee5db91591da2"
     ["modules/migrate.sh"]="e1cc0121b360cdd55cb4f784d8a8ddc90573b10b080ae71a40e2332dac3d2d04"
-    ["modules/portal.sh"]="8f50dc80242aefbdaea94913b9f5aac5adece5a4f709dddaa67cdff2e49e3359"
+    ["modules/portal.sh"]="26c157e1068a8e7ca576e34252eae296e5a22b44f500269e1db1e2951c195754"
     ["modules/reinstall.sh"]="da6740557473a5a6eea996d86a27d2620d505793a9a5ae5f6de1ff378cb64ead"
     ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
     ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"

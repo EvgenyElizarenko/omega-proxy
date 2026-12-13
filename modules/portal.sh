@@ -2255,13 +2255,30 @@ portal_install_and_configure() {
         return 1
     fi
 
-    # Проверка Karing Base64-подписки
+    # Проверка Karing Clash/Mihomo YAML-подписки
     resp_body="$(curl -4 -fsS --http2 --max-time 8 "https://${portal_d}/sub/${sub_tok}" || true)"
+    if ! grep -Fq 'proxies:' <<< "$resp_body" \
+        || ! grep -Fq 'type: vless' <<< "$resp_body" \
+        || ! grep -Fq 'mode: "stream-up"' <<< "$resp_body" \
+        || ! grep -Fq "client-fingerprint: \"${xhttp_fp}\"" <<< "$resp_body" \
+        || ! grep -Fq 'type: hysteria2' <<< "$resp_body"; then
+        tx_rollback "Проверка Karing YAML-подписки https://${portal_d}/sub/... не пройдена"
+        return 1
+    fi
+    if declare -F protocols_is_enabled >/dev/null 2>&1 && protocols_is_enabled trusttunnel; then
+        if ! grep -Fq 'type: trusttunnel' <<< "$resp_body"; then
+            tx_rollback "В Karing YAML-подписке https://${portal_d}/sub/... отсутствует профиль TrustTunnel"
+            return 1
+        fi
+    fi
+
+    # Проверка legacy Base64-подписки (?format=base64)
+    resp_body="$(curl -4 -fsS --http2 --max-time 8 "https://${portal_d}/sub/${sub_tok}?format=base64" || true)"
     sub_decoded="$(printf '%s' "$resp_body" | base64 -d 2>/dev/null || true)"
     if ! grep -Fq 'mode=stream-up' <<< "$sub_decoded" \
         || grep -Fq 'flow=' <<< "$sub_decoded" \
         || ! grep -Fq "fp=${xhttp_fp}" <<< "$sub_decoded"; then
-        tx_rollback "Проверка Karing-подписки https://${portal_d}/sub/... не пройдена"
+        tx_rollback "Проверка legacy Base64-подписки https://${portal_d}/sub/...?format=base64 не пройдена"
         return 1
     fi
 

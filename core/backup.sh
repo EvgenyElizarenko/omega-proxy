@@ -152,8 +152,8 @@ backup_create() {
     chmod 0700 "$dest_dir"
     chmod 0600 "${dest_dir}/backup.tar.gz.age" "${dest_dir}/manifest.json" "${dest_dir}/SHA256SUMS"
 
-    log_success "backup" "Создана и проверена резервная копия '${backup_id}' (файлов: ${files_count})."
-    backup_rotate "$OMEGA_BACKUP_KEEP_AUTO"
+    log_success "backup" "Создана и проверена резервная копия '${backup_id}' (файлов: ${files_count})." >&2
+    backup_rotate "$OMEGA_BACKUP_KEEP_AUTO" >&2
 
     if [[ -n "$__out_var" ]]; then
         printf -v "$__out_var" '%s' "$backup_id"

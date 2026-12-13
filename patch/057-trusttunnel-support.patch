@@ -94,7 +94,7 @@ index c4f75c9..ff94f34 100644
      chmod 0750 "$OMEGA_ACME_RENEW_SCRIPT"
      chown root:root "$OMEGA_ACME_RENEW_SCRIPT"
 diff --git a/core/backup.sh b/core/backup.sh
-index eba150f..80f4500 100644
+index eba150f..c810f4f 100644
 --- a/core/backup.sh
 +++ b/core/backup.sh
 @@ -48,6 +48,9 @@ _backup_collect_paths() {
@@ -107,6 +107,17 @@ index eba150f..80f4500 100644
      )
      local rel
      for rel in "${candidates[@]}"; do
+@@ -149,8 +152,8 @@ backup_create() {
+     chmod 0700 "$dest_dir"
+     chmod 0600 "${dest_dir}/backup.tar.gz.age" "${dest_dir}/manifest.json" "${dest_dir}/SHA256SUMS"
+ 
+-    log_success "backup" "Создана и проверена резервная копия '${backup_id}' (файлов: ${files_count})."
+-    backup_rotate "$OMEGA_BACKUP_KEEP_AUTO"
++    log_success "backup" "Создана и проверена резервная копия '${backup_id}' (файлов: ${files_count})." >&2
++    backup_rotate "$OMEGA_BACKUP_KEEP_AUTO" >&2
+ 
+     if [[ -n "$__out_var" ]]; then
+         printf -v "$__out_var" '%s' "$backup_id"
 diff --git a/core/constants.sh b/core/constants.sh
 index b0fd8fd..8dfb079 100644
 --- a/core/constants.sh
@@ -739,7 +750,7 @@ index 232d1d7..a4e822f 100644
                  ui_pause
                  ;;
 diff --git a/modules/portal.sh b/modules/portal.sh
-index 8b6936f..462de65 100644
+index 8b6936f..f6dc308 100644
 --- a/modules/portal.sh
 +++ b/modules/portal.sh
 @@ -399,12 +399,13 @@ def render_dashboard_page(theme: dict) -> bytes:
@@ -1218,6 +1229,39 @@ index 8b6936f..462de65 100644
      },
      "qr_targets": qr_targets,
  }
+@@ -2013,13 +2255,30 @@ portal_install_and_configure() {
+         return 1
+     fi
+ 
+-    # Проверка Karing Base64-подписки
++    # Проверка Karing Clash/Mihomo YAML-подписки
+     resp_body="$(curl -4 -fsS --http2 --max-time 8 "https://${portal_d}/sub/${sub_tok}" || true)"
++    if ! grep -Fq 'proxies:' <<< "$resp_body" \
++        || ! grep -Fq 'type: vless' <<< "$resp_body" \
++        || ! grep -Fq 'mode: "stream-up"' <<< "$resp_body" \
++        || ! grep -Fq "client-fingerprint: \"${xhttp_fp}\"" <<< "$resp_body" \
++        || ! grep -Fq 'type: hysteria2' <<< "$resp_body"; then
++        tx_rollback "Проверка Karing YAML-подписки https://${portal_d}/sub/... не пройдена"
++        return 1
++    fi
++    if declare -F protocols_is_enabled >/dev/null 2>&1 && protocols_is_enabled trusttunnel; then
++        if ! grep -Fq 'type: trusttunnel' <<< "$resp_body"; then
++            tx_rollback "В Karing YAML-подписке https://${portal_d}/sub/... отсутствует профиль TrustTunnel"
++            return 1
++        fi
++    fi
++
++    # Проверка legacy Base64-подписки (?format=base64)
++    resp_body="$(curl -4 -fsS --http2 --max-time 8 "https://${portal_d}/sub/${sub_tok}?format=base64" || true)"
+     sub_decoded="$(printf '%s' "$resp_body" | base64 -d 2>/dev/null || true)"
+     if ! grep -Fq 'mode=stream-up' <<< "$sub_decoded" \
+         || grep -Fq 'flow=' <<< "$sub_decoded" \
+         || ! grep -Fq "fp=${xhttp_fp}" <<< "$sub_decoded"; then
+-        tx_rollback "Проверка Karing-подписки https://${portal_d}/sub/... не пройдена"
++        tx_rollback "Проверка legacy Base64-подписки https://${portal_d}/sub/...?format=base64 не пройдена"
+         return 1
+     fi
+ 
 diff --git a/modules/reinstall.sh b/modules/reinstall.sh
 index 91d19f4..67712d7 100644
 --- a/modules/reinstall.sh
@@ -2389,7 +2433,7 @@ index 0000000..21e0d92
 +    done
 +}
 diff --git a/omega-proxy.sh b/omega-proxy.sh
-index 08bb3ee..55faa68 100755
+index 08bb3ee..e4e0b67 100755
 --- a/omega-proxy.sh
 +++ b/omega-proxy.sh
 @@ -10,10 +10,10 @@ unset HISTFILE
@@ -2413,7 +2457,7 @@ index 08bb3ee..55faa68 100755
 -    ["core/acme.sh"]="c580cd89a2aa352cc64da6cd55685d764045bd38aa7c688bed02b92a95c33c54"
 -    ["core/backup.sh"]="62d41e7e59502ffc6a212565876ccc43ae772eff8a01b3bcd4a98df45bf9a9b4"
 +    ["core/acme.sh"]="8407deadd5f3bf9711b0df34a5498e01ce8876da3f32299c56dea9710ce2d75c"
-+    ["core/backup.sh"]="5ea9f6f988c1a44c9b5210b1b919526b113575700bd95bdbba68814a5f163c67"
++    ["core/backup.sh"]="b87518465a64df7ad92220b1685352f697596752dd957527117e19afb5fd9465"
      ["core/checks.sh"]="4856395eb52f7cd85f698cbc04924ddfda3e2478a9d9a66cfabbb816330811cb"
 -    ["core/constants.sh"]="750b6e8eb3311b4b89955858a21de0d8e3cce0942dfed02fb4200ace5491eaeb"
 -    ["core/domains.sh"]="6f15294855c362eef22f38a98cd9ed80f8445daf4c913212b53698aaa5c36616"
@@ -2439,7 +2483,7 @@ index 08bb3ee..55faa68 100755
 -    ["modules/portal.sh"]="5a12c603e0be3c0073a29f792593a446fe135550ea0592119a49b26ef3415fa1"
 -    ["modules/reinstall.sh"]="ec104e8186e33d99df8627b9c5d252bd8c4547e45b0b6ac07cb33832e64e1dc6"
 +    ["modules/migrate.sh"]="e1cc0121b360cdd55cb4f784d8a8ddc90573b10b080ae71a40e2332dac3d2d04"
-+    ["modules/portal.sh"]="8f50dc80242aefbdaea94913b9f5aac5adece5a4f709dddaa67cdff2e49e3359"
++    ["modules/portal.sh"]="26c157e1068a8e7ca576e34252eae296e5a22b44f500269e1db1e2951c195754"
 +    ["modules/reinstall.sh"]="da6740557473a5a6eea996d86a27d2620d505793a9a5ae5f6de1ff378cb64ead"
      ["modules/telemt.sh"]="02abc90e1b8def6b5b17906d170fc6a1f915a23a2d4e0e925c5831c347e95c9b"
      ["modules/telemt_mtproto.sh"]="1b6e2abc5f1eb09a6a0ec862252592ace784462aebfee53fd5f987d2d47fdbeb"
